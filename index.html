@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="dark light">
   <title>Jarvis · Учёба</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="config.js"></script>
   <script>
     (function () {
       var tg = window.Telegram && window.Telegram.WebApp;
@@ -24,7 +25,7 @@
         try { tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
       }
       var params = new URLSearchParams(location.search);
-      var api = (params.get("api") || "").replace(/\/$/, "");
+      var api = window.resolveApiUrl ? window.resolveApiUrl(params.get("api")) : "";
       if (api) {
         var l = document.createElement("link");
         l.rel = "preconnect";
@@ -72,7 +73,6 @@
     .skel-boot{height:112px;border-radius:20px;background:var(--skel);margin:12px 16px}
   </style>
   <link rel="stylesheet" href="style.css">
-  <script src="config.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>

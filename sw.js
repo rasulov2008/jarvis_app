@@ -1,5 +1,5 @@
 /* Stale-While-Revalidate shell cache for instant Mini App cold start. */
-const CACHE = "jv-shell-v3";
+const CACHE = "jv-shell-v4";
 const ASSETS = ["./", "./index.html", "./style.css", "./app.js", "./config.js"];
 
 self.addEventListener("install", (ev) => {

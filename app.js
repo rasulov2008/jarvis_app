@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------- utilities
 const tg = typeof window !== "undefined" ? window.Telegram && window.Telegram.WebApp : null;
 const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
-const API = ((params.get("api") || (typeof window !== "undefined" && window.APP_CONFIG && window.APP_CONFIG.API_URL) || "") + "").replace(/\/$/, "");
+const API = (typeof window !== "undefined" && typeof window.resolveApiUrl === "function") ? window.resolveApiUrl(params.get("api")) : "";
 const DEMO = params.has("demo") || !(tg && tg.initData);
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -123,7 +123,6 @@ function getNotifPrefs(serverPrefs) {
   try { saved = JSON.parse((typeof localStorage !== "undefined" && localStorage.getItem(LS + "notif_prefs")) || "{}") || {}; } catch (e) { /* ignore */ }
   const merged = { ...DEFAULT_NOTIF_PREFS, ...(serverPrefs || {}), ...saved };
   if (merged.bot_quiet_hours === "23:00-07:00") merged.bot_quiet_hours = "23:30-05:50";
-  if (merged.hemis_poll_freq === "30m") merged.hemis_poll_freq = "20m_540_2300";
   return merged;
 }
 function saveNotifPref(key, val) {
@@ -224,7 +223,7 @@ const ttlOf = (id) => (id === "subjects" ? TTL.grades : TTL[id] ?? 0);
 
 // ---------------------------------------------------------------- shared UI primitives
 const empty = (emoji, title, text) => `<div class="card empty-box"><div class="big">${emoji}</div><b>${esc(title)}</b>${text ? `<p class="muted small">${esc(text)}</p>` : ""}</div>`;
-const seg = (items, active, action) => `<div class="seg">${items.map(([k, t, sub]) => `<button class="${k === active ? "on" : ""}" data-a="${action}" data-k="${k}">${esc(t)}${sub != null && sub !== "" ? `<small>${esc(sub)}</small>` : ""}</button>`).join("")}</div>`;
+const seg = (items, active, action) => `<div class="seg">${items.map(([k, t, sub]) => `<button class="${k === active ? "on" : ""}" data-a="${esc(action)}" data-k="${esc(k)}">${esc(t)}${sub != null && sub !== "" ? `<small>${esc(sub)}</small>` : ""}</button>`).join("")}</div>`;
 const fileList = (files) => files && files.length ? `<div class="files">${files.map((f) => `<div class="file">${ico("file")}<span>${esc(f.name)}</span><small>${sizeKb(f.size)}</small></div>`).join("")}</div>` : "";
 
 function pager({ label, sub, prev, next, action }) {
@@ -360,19 +359,19 @@ function renderPulse(bundle) {
   });
 
   const activeTasks = ((tasks && tasks.tasks) || [])
-    .filter((t) => !t.graded && !t.sent_at)
+    .filter((t) => isIssued(t) && !t.overdue)
     .map((t) => ({ ...t, mLeft: minutesLeft(t.deadline) }))
+    .filter((t) => t.mLeft == null || t.mLeft >= 0)   // страховка: срок могла пройти минуту назад
     .sort((a, b) => (a.mLeft ?? 9e9) - (b.mLeft ?? 9e9));
 
   activeTasks.slice(0, 3).forEach((t) => {
-    const overdue = t.overdue || (t.mLeft != null && t.mLeft < 0);
-    const soon = t.mLeft != null && t.mLeft >= 0 && t.mLeft < 2880;
+    const soon = t.mLeft != null && t.mLeft < 2880;
     alerts.push({
-      tone: overdue ? "bad" : soon ? "warn" : "accent",
+      tone: soon ? "warn" : "accent",
       title: t.title,
       sub: `${t.subject}${t.deadline ? ` · до ${dm(t.deadline)}` : ""}`,
       pill: t.mLeft != null ? leftLabel(t.mLeft) : "Задание",
-      pillTone: overdue ? "tone-bad" : soon ? "tone-warn" : "",
+      pillTone: soon ? "tone-warn" : "",
       target: "tasks",
     });
   });
@@ -498,7 +497,7 @@ function renderNb(d) {
     const hours = row.limit_hours ? `<b>${num(row.hours)}</b> / ${approx}${num(row.limit_hours)} ч` : `<b>${num(row.hours)}</b> ч`;
     const left = !row.limit_hours ? "лимит неизвестен" : row.status === "fail" ? "лимит превышен" : `ещё <b>${pairsWord(row.left_pairs)}</b>`;
     const records = row.records && row.records.length ? `<div class="records" ${open ? "" : "hidden"}>${row.records.map((a) => `<div><span class="d">${esc(dm(a.date))}</span><span>${esc(a.pair)} пара · ${esc(a.type)}</span><span class="muted" style="margin-left:auto">${num(a.unexcused_h)} ч</span></div>`).join("")}</div>` : "";
-    return `<div class="card tap" data-a="toggle" data-key="${key}"><div class="between"><b>${esc(row.subject)}</b><span class="pill ${NB_TONE[status]}">${NB_STATUS[status]}</span></div>
+    return `<div class="card tap" data-a="toggle" data-key="${esc(key)}"><div class="between"><b>${esc(row.subject)}</b><span class="pill ${NB_TONE[status]}">${NB_STATUS[status]}</span></div>
       <div class="bar ${status}"><i style="width:${(used * 100).toFixed(0)}%"></i></div><div class="foot"><span>${hours}</span><span>${left}</span></div>${records}</div>`;
   }).join("");
 }
@@ -556,21 +555,23 @@ function renderGrades(d) {
   }).join("");
 }
 
-const taskGroup = (t) => (t.graded ? "graded" : t.overdue ? "overdue" : "active");
+// Выдано (код 11) — не сдано и не оценено. Фолбэк для старого кэша без новых полей.
+const isIssued = (t) => (t.issued != null ? t.issued : t.status_code ? t.status_code === "11" : !t.graded && !t.sent_at);
+const taskGroup = (t) => (t.graded ? "graded" : t.submitted || (!t.issued && t.sent_at) ? "submitted" : t.overdue ? "overdue" : "active");
 function renderTasks(d) {
   const activeSem = String(S.sem.tasks || d.semester || "13");
   S.sem.tasks = activeSem;
   const allTasks = d.tasks || [];
-  const groups = { active: [], overdue: [], graded: [], all: allTasks };
+  const groups = { active: [], submitted: [], overdue: [], graded: [], all: allTasks };
   allTasks.forEach((t) => groups[taskGroup(t)].push(t));
-  const tabs = [["active", "Актив."], ["overdue", "Проср."], ["graded", "Оцен."], ["all", "Все"]].map(([k, t]) => [k, t, groups[k].length ? String(groups[k].length) : ""]);
+  const tabs = [["active", "Актив."], ["submitted", "Сдано"], ["overdue", "Проср."], ["graded", "Оцен."], ["all", "Все"]].map(([k, t]) => [k, t, groups[k].length ? String(groups[k].length) : ""]);
   let html = studyHeader() + semPager(d.semesters, activeSem) + seg(tabs, S.taskTab, "tasktab");
   const list = groups[S.taskTab];
   if (!list.length) return html + empty("🎉", S.taskTab === "active" ? "Активных заданий нет" : "Пусто", "");
   return html + list.map((t) => {
     const key = `t${t.id}`, open = S.open.has(key), m = t.graded ? null : minutesLeft(t.deadline);
     const badge = t.graded ? `<span class="pill tone-ok">${num(t.mark)}${t.max_ball ? `/${num(t.max_ball)}` : ""}</span>`
-      : t.sent_at ? '<span class="pill tone-violet">Отправлено</span>'
+      : (t.submitted || t.sent_at) ? '<span class="pill tone-violet">Отправлено</span>'
       : m != null ? `<span class="pill ${m < 0 ? "tone-bad" : m < 2880 ? "tone-warn" : ""}">${leftLabel(m)}</span>` : "";
     const detail = `<div class="detail" ${open ? "" : "hidden"}>
       ${t.description ? `<p>${esc(t.description)}</p>` : ""}
@@ -579,7 +580,7 @@ function renderTasks(d) {
       ${fileList(t.files)}
       <button class="btn tonal block" data-a="send" data-type="task" data-id="${esc(t.id)}">${ico("send")}Карточка и ИИ-разбор в боте</button>
     </div>`;
-    return `<div class="card tap" data-a="toggle" data-key="${key}"><div class="between" style="align-items:flex-start">
+    return `<div class="card tap" data-a="toggle" data-key="${esc(key)}"><div class="between" style="align-items:flex-start">
       <div class="grow"><b>${esc(t.title)}</b><div class="muted small">${esc(t.subject)}${t.lesson_type ? " · " + esc(t.lesson_type) : ""}</div></div>${badge}</div>
       ${t.deadline ? `<div class="meta-inline"><span>${ico("clock")}до ${esc(dm(t.deadline))} ${esc(t.deadline.slice(11))}</span></div>` : ""}${detail}</div>`;
   }).join("");
@@ -630,7 +631,7 @@ function renderResources(d) {
   return tabs + shown.map((r) => {
     const key = `r${r.id}`, open = S.open.has(key);
     const items = r.items.map((i) => `${i.url ? `<div class="file">${ico("link")}<span><a class="link" data-a="link" data-url="${esc(i.url)}">${esc(i.comment || i.type || i.url)}</a></span></div>` : ""}${fileList(i.files)}`).join("");
-    return `<div class="card tap" data-a="toggle" data-key="${key}"><div class="between"><b>${esc(r.title)}</b>${r.files_count ? `<span class="pill">${r.files_count} ф.</span>` : ""}</div>
+    return `<div class="card tap" data-a="toggle" data-key="${esc(key)}"><div class="between"><b>${esc(r.title)}</b>${r.files_count ? `<span class="pill">${r.files_count} ф.</span>` : ""}</div>
       <div class="chips" style="margin-top:6px">${r.kind ? `<span class="tag ${r.kind.toLowerCase().includes("лек") ? "tag-lec" : "tag-prac"}">${esc(r.kind)}</span>` : ""}${(r.languages || []).map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</div>
       <div class="detail" ${open ? "" : "hidden"}>${r.teacher ? `<div class="meta-inline"><span>${ico("user")}${esc(r.teacher)}</span></div>` : ""}${r.comment && r.comment.length > 3 ? `<p>${esc(r.comment)}</p>` : ""}${items}
         ${r.files_count ? `<button class="btn tonal block" data-a="send" data-type="resource" data-id="${esc(r.id)}" data-subject="${esc(S.res.subject)}" data-semester="${esc(activeSem)}">${ico("send")}Прислать файлы и конспект в чат</button>` : ""}</div></div>`;
@@ -908,10 +909,7 @@ if (typeof document !== "undefined") {
     } catch (err) {
       if (my !== reqId) return;
       if (e) toast("Нет связи — показаны сохранённые данные");
-      else if (id === "nb") {
-        const fallbackSem = String(S.sem.nb || "13");
-        paint(id, { semesters: { codes: ALL_SEM_CODES, current: "13" }, report: { semester: fallbackSem, semester_no: semNo(fallbackSem), limit_pct: 25, total_hours: 0, excused_total: 0, rows: [] } }, Date.now(), { token: my });
-      } else {
+      else {
         show((SEM_SCREENS.has(id) ? studyHeader() + semPager(null, S.sem[id] || "13") : "") + errorView(err));
       }
     } finally {
@@ -975,9 +973,16 @@ if (typeof document !== "undefined") {
     notiffreq: async (el) => {
       const key = el.dataset.key, val = el.dataset.val;
       if (!key || val == null) return;
+      const prev = getNotifPrefs()[key];
       saveNotifPref(key, val); repaint(null);
-      try { await post("settings", { pref_key: key, pref_value: val }); } catch (e) {}
-      toast("Сохранено ✅"); haptic("success");
+      try {
+        await post("settings", { pref_key: key, pref_value: val });
+        toast("Сохранено ✅"); haptic("success");
+      } catch (e) {
+        if (prev != null) saveNotifPref(key, prev);
+        repaint(null);
+        toast((e && e.message) || "Не удалось сохранить"); haptic("error");
+      }
     },
     tasktab: (el) => { S.taskTab = el.dataset.k; repaint("fade"); },
     reskind: (el) => { S.resKind = el.dataset.k; repaint("fade"); },
@@ -992,7 +997,7 @@ if (typeof document !== "undefined") {
       const key = el.dataset.key; S.open.has(key) ? S.open.delete(key) : S.open.add(key);
       el.querySelectorAll(".records, .detail").forEach((n) => { n.hidden = !S.open.has(key); });
     },
-    link: (el, ev) => { ev.preventDefault(); const u = el.dataset.url; tg && tg.openLink ? tg.openLink(u) : window.open(u, "_blank"); },
+    link: (el, ev) => { ev.preventDefault(); const u = el.dataset.url || ""; if (!/^https?:\/\//i.test(u)) return; tg && tg.openLink ? tg.openLink(u) : window.open(u, "_blank", "noopener,noreferrer"); },
     copy: async (el) => {
       const txt = el.dataset.text || "";
       try { navigator.clipboard ? await navigator.clipboard.writeText(txt) : copyFallback(txt); toast("Скопировано"); haptic("success"); }
@@ -1119,8 +1124,13 @@ function demoApi(path, method, body) {
     return wait({ semesters: sems, perf: { semester: sem, semester_no: semNo(sem), period: "09.2026 – 01.2027", subjects, credits: subjects.reduce((a, s) => a + s.credit, 0), avg_pct: 85.4, gpa_calc: 4.6 } });
   }
   if (kind === "tasks") {
-    const t = (id, title, subject, n, hh, extra) => ({ id, title, subject, description: "Решите задачи и прикрепите отчёт.", kind: "Задание", lesson_type: "Практика", teacher: "Akramova N. M.", max_ball: 10, mark: null, graded: false, overdue: n < 0, deadline: `${d(n)} ${hh}`, attempts: "0/3", files: [{ name: "tasks.pdf", size: 245000, ext: "pdf" }], sent_at: null, ...extra });
-    const tasks = sem === "13" ? [t("1", "Практикум №8: Эндогенность (2SLS)", "Ekonometrika", 2, "23:59"), t("2", "Расчёт ошибки выборки", "Statistika", -1, "12:00"), t("3", "МНК и Гаусс-Марков", "Ekonometrika", -8, "10:00", { graded: true, overdue: false, mark: 9.5 })] : [];
+    const t = (id, title, subject, n, hh, extra) => ({ id, title, subject, description: "Решите задачи и прикрепите отчёт.", kind: "Задание", lesson_type: "Практика", teacher: "Akramova N. M.", max_ball: 10, mark: null, status_code: "11", issued: true, submitted: false, graded: false, overdue: n < 0, deadline: `${d(n)} ${hh}`, attempts: "0/3", files: [{ name: "tasks.pdf", size: 245000, ext: "pdf" }], sent_at: null, ...extra });
+    const tasks = sem === "13" ? [
+      t("1", "Практикум №8: Эндогенность (2SLS)", "Ekonometrika", 2, "23:59"),
+      t("2", "Расчёт ошибки выборки", "Statistika", -1, "12:00"),
+      t("3", "МНК и Гаусс-Марков", "Ekonometrika", -8, "10:00", { status_code: "13", issued: false, submitted: false, graded: true, overdue: false, mark: 9.5 }),
+      t("4", "Анализ рыночной структуры", "Mikroiqtisodiyot", -2, "18:00", { status_code: "12", issued: false, submitted: true, overdue: false, sent_at: `${d(-3)} 16:40` }),
+    ] : [];
     return wait({ semesters: sems, semester: sem, semester_no: semNo(sem), count: tasks.length, tasks });
   }
   if (kind === "resources") {
