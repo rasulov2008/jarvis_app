@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
@@ -11,11 +11,11 @@
     (function () {
       var tg = window.Telegram && window.Telegram.WebApp;
       var saved = null;
-      try { saved = localStorage.getItem("jv2:theme"); } catch (e) {}
-      var light = saved ? saved === "light" : (tg ? tg.colorScheme === "light" : matchMedia("(prefers-color-scheme: light)").matches);
+      try { saved = localStorage.getItem("jv3:theme"); } catch (e) {}
+      var light = saved === "light";
       document.documentElement.dataset.theme = light ? "light" : "dark";
-      var bg = light ? "#f5f6f8" : "#090a0d";
-      var bar = light ? "#ffffff" : "#0e1015";
+      var bg = light ? "#f2f4f8" : "#0b0e14";
+      var bar = light ? "#ffffff" : "#111620";
       if (tg) {
         try { tg.ready(); } catch (e) {}
         try { tg.expand(); } catch (e) {}
@@ -33,31 +33,18 @@
         l.crossOrigin = "anonymous";
         document.head.appendChild(l);
         if (tg && tg.initData && !params.has("demo")) {
-          var now = new Date(Date.now() + 5 * 3600000);
-          var dow = (now.getUTCDay() + 6) % 7;
-          var mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - dow));
-          var pad = function (n) { return String(n).padStart(2, "0"); };
-          var mIso = mon.getUTCFullYear() + "-" + pad(mon.getUTCMonth() + 1) + "-" + pad(mon.getUTCDate());
-          var targets = [
-            ["schedule?week=0&m=" + mIso, 600000],
-            ["tasks", 1800000],
-            ["nb", 1800000],
-            ["exams", 10800000],
-            ["grades", 3600000]
-          ];
-          window.__BOOT_FETCH__ = {};
-          var h = { "X-Telegram-Init-Data": tg.initData };
-          for (var i = 0; i < targets.length; i++) {
-            var p = targets[i][0], ttl = targets[i][1], fresh = false;
-            try {
-              var raw = localStorage.getItem("jv2:" + p);
-              if (raw) { var parsed = JSON.parse(raw); if (parsed && Date.now() - parsed.t < ttl) fresh = true; }
-            } catch (e) {}
-            if (!fresh) {
-              window.__BOOT_FETCH__[p] = fetch(api + "/api/" + p, { headers: h })
-                .then(function (r) { return r.ok ? r.json() : null; })
-                .catch(function () { return null; });
+          var fresh = false;
+          try {
+            var raw = localStorage.getItem("jv3:dashboard");
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              if (parsed && Date.now() - parsed.t < 600000) fresh = true;
             }
+          } catch (e) {}
+          if (!fresh) {
+            window.__BOOT_DASH__ = fetch(api + "/api/dashboard", {
+              headers: { "X-Telegram-Init-Data": tg.initData }
+            }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
           }
         }
       }
@@ -67,42 +54,35 @@
     })();
   </script>
   <style>
-    :root{--bg:#090a0d;--text:#f4f5f7;--skel:#151821}
-    [data-theme="light"]{--bg:#f5f6f8;--text:#0f1117;--skel:#e7eaef}
-    html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",Roboto,sans-serif}
-    .skel-boot{height:112px;border-radius:20px;background:var(--skel);margin:12px 16px}
+    :root{--bg:#0b0e14;--card:#141923;--text:#f3f5f8;--skel:#161c28}
+    [data-theme="light"]{--bg:#f2f4f8;--card:#ffffff;--text:#0f172a;--skel:#e4e8f0}
+    html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Display","Inter","Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+    .skel-boot{border-radius:18px;background:var(--skel);margin:12px 16px}
   </style>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="loadbar" id="loadbar"></div>
-  <header class="topbar" id="hero">
-    <div class="topbar-in">
-      <button class="icon-btn" id="back" data-a="back" aria-label="Назад" hidden></button>
-      <div class="topbar-title grow">
-        <h1 id="title">Главное</h1>
-        <span class="topbar-meta" id="subtitle"></span>
-      </div>
-      <div class="topbar-actions">
-        <button class="icon-pill" id="refresh" data-a="refresh" aria-label="Обновить">
-          <span class="ico-wrap" id="refreshIco"></span>
-          <span class="stamp-txt" id="stamp"></span>
-        </button>
-        <button class="icon-btn" id="themeBtn" data-a="theme" aria-label="Сменить тему"></button>
-      </div>
-    </div>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-in" id="topbarIn"></div>
   </header>
 
   <main id="view" aria-live="polite">
-    <div class="skel-boot"></div>
-    <div class="skel-boot" style="height:78px"></div>
-    <div class="skel-boot" style="height:130px"></div>
+    <div class="skel-boot" style="height:80px;margin-top:8px"></div>
+    <div class="skel-boot" style="height:126px"></div>
+    <div class="skel-boot" style="height:92px"></div>
   </main>
 
-  <nav class="dock" id="tabs" aria-label="Разделы">
+  <nav class="dock" id="tabs" aria-label="Навигация">
     <div class="dock-in" id="tabsIn"></div>
   </nav>
+
+  <div class="sheet-bg" id="sheetBg" hidden>
+    <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
