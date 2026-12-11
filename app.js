@@ -19,6 +19,7 @@ const parseISO = (s) => { const [y, m, d] = String(s || "2026-12-11").slice(0, 1
 const addDays = (d, n) => new Date(d.getTime() + n * 864e5);
 const dm = (s) => `${String(s || "").slice(8, 10)}.${String(s || "").slice(5, 7)}`;
 const dayMonth = (s) => { const d = parseISO(s); return `${d.getUTCDate()} ${MON_GEN[d.getUTCMonth()]}`; };
+const fullDate = (s) => { const d = parseISO(s); return `${d.getUTCDate()} ${MON_GEN[d.getUTCMonth()]} ${d.getUTCFullYear()} г.`; };
 const toMin = (t) => { const [h, m] = String(t || "0:0").split(":"); return Number(h) * 60 + Number(m); };
 const num = (x) => (x == null ? "—" : Number.isInteger(+x) ? String(+x) : (+x).toFixed(1).replace(/\.0$/, ""));
 const money = (x) => (x == null ? "—" : Math.round(+x).toLocaleString("ru-RU").replace(/\u00a0/g, " "));
@@ -87,6 +88,8 @@ const ICON = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
   moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
   clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 2h6v4H9zM9 11h6M9 15h4"/>',
+  star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1z"/>',
+  flag: '<path d="M4 21V4m0 0h12l-2 5 2 5H4"/>',
 };
 const ico = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[name] || ICON.home}</svg>`;
 
@@ -107,8 +110,10 @@ const S = {
   day: null,
   nbSubj: "all",
   examTab: null,
-  taskTab: "active",
+  taskTab: "issued",
   taskSubj: "all",
+  taskSoon: false,
+  taskItem: null,
   resKind: "all",
   notifBranch: "bot",
   subj: null,        // { id, name, credit, load, kind }
@@ -252,6 +257,7 @@ function pathFor(id) {
     case "nb": return `nb${sq}`;
     case "exams": return `exams${sq}`;
     case "tasks": return `tasks${sq}`;
+    case "task_detail": return null;
     case "resources": return `resources${sq}`;
     case "subject_detail": return S.subj ? `resources?semester=${activeSemFor("study")}&subject=${S.subj.id}` : "resources";
     case "cabinet": return "contract";
@@ -290,7 +296,8 @@ const typeBadgeClass = (t) => {
 };
 
 const isIssued = (t) => (t.issued != null ? t.issued : t.status_code ? t.status_code === "11" : !t.graded && !t.sent_at);
-const taskGroup = (t) => (t.graded ? "graded" : t.submitted || (!t.issued && t.sent_at) ? "submitted" : t.overdue ? "overdue" : "active");
+const TASK_TABS_ORDER = ["issued", "submitted", "graded"];
+const taskGroup = (t) => (t.graded ? "graded" : t.submitted || (!t.issued && t.sent_at) ? "submitted" : "issued");
 const grade5 = (pct) => (pct == null ? null : pct >= 86 ? 5 : pct >= 71 ? 4 : pct >= 55 ? 3 : 2);
 
 function userProfile() {
@@ -889,57 +896,148 @@ function renderExams(d) {
   }).join("");
 }
 
-// ---------------------------------------------------------------- Sub-screen: Задания (Tasks)
+// ---------------------------------------------------------------- Sub-screen: Задания (Tasks — Talabaman style, 3 categories)
 function renderTasks(d) {
   const all = (d && d.tasks) || [];
   const subjNames = [...new Set(all.map((t) => t.subject).filter(Boolean))];
   if (S.taskSubj !== "all" && !subjNames.includes(S.taskSubj)) S.taskSubj = "all";
+  if (!TASK_TABS_ORDER.includes(S.taskTab)) S.taskTab = "issued";
 
-  const filtered = S.taskSubj === "all" ? all : all.filter((t) => t.subject === S.taskSubj);
-  const groups = { active: [], submitted: [], overdue: [], graded: [], all: filtered };
-  filtered.forEach((t) => groups[taskGroup(t)].push(t));
+  // Horizontal pills: Скоро срок + Все + Subjects
+  const pillsHtml = `<div class="h-pills">
+    <button class="h-pill soon ${S.taskSoon ? "on" : ""}" data-a="tasksoon">Скоро срок</button>
+    <button class="h-pill ${S.taskSubj === "all" && !S.taskSoon ? "on" : ""}" data-a="tasksubj" data-k="all">Все</button>
+    ${subjNames.map((n) => `<button class="h-pill ${S.taskSubj === n ? "on" : ""}" data-a="tasksubj" data-k="${esc(n)}">${esc(n)}</button>`).join("")}
+  </div>`;
 
-  const pillsHtml = subjNames.length
-    ? `<div class="h-pills"><button class="h-pill ${S.taskSubj === "all" ? "on" : ""}" data-a="tasksubj" data-k="all">Все предметы</button>${subjNames.map((n) =>
-        `<button class="h-pill ${S.taskSubj === n ? "on" : ""}" data-a="tasksubj" data-k="${esc(n)}">${esc(n)}</button>`
-      ).join("")}</div>`
-    : "";
+  let base = S.taskSubj === "all" ? all : all.filter((t) => t.subject === S.taskSubj);
+  if (S.taskSoon) {
+    base = base.filter((t) => {
+      const m = minutesLeft(t.deadline);
+      return !t.graded && m != null && m >= -1440 && m <= 7 * 1440;
+    });
+  }
 
-  const tabs = [["active", "Актив."], ["submitted", "Сдано"], ["overdue", "Проср."], ["graded", "Оцен."], ["all", "Все"]].map(([k, t]) => [k, t, groups[k].length ? String(groups[k].length) : ""]);
+  const groups = { issued: [], submitted: [], graded: [] };
+  base.forEach((t) => groups[taskGroup(t)].push(t));
+
+  const tabs = [
+    ["issued", "Выдано", groups.issued.length ? String(groups.issued.length) : ""],
+    ["submitted", "Сдано", groups.submitted.length ? String(groups.submitted.length) : ""],
+    ["graded", "Оценено", groups.graded.length ? String(groups.graded.length) : ""],
+  ];
   const head = pillsHtml + seg(tabs, S.taskTab, "tasktab");
   const list = groups[S.taskTab];
 
   if (!list.length) {
-    return head + emptyBox("check", S.taskTab === "active" ? "Активных заданий нет" : "В этом списке пусто", "Все задания в этой категории выполнены.");
+    const emptyTitles = { issued: "Выданных заданий нет", submitted: "Сданных заданий нет", graded: "Оценённых заданий нет" };
+    return head + emptyBox("check", emptyTitles[S.taskTab] || "Пусто", "Свайпните влево или вправо для переключения категории.");
   }
 
-  return head + list.map((t) => {
-    const key = `t_${t.id}`, open = S.open.has(key), m = t.graded ? null : minutesLeft(t.deadline);
-    const statusBadge = t.graded
-      ? `<span class="pill ok">Оценено · ${num(t.mark)}${t.max_ball ? `/${num(t.max_ball)}` : ""}</span>`
-      : (t.submitted || t.sent_at)
-        ? `<span class="pill violet">Отправлено</span>`
-        : `<span class="pill ${m != null && m < 0 ? "bad" : m != null && m < 2880 ? "warn" : "blue"}">${m != null ? leftLabel(m) : "Выдано"}</span>`;
+  // Group tasks by deadline date (YYYY-MM-DD)
+  const byDate = new Map();
+  list.forEach((t) => {
+    const key = t.deadline ? t.deadline.slice(0, 10) : "nodate";
+    if (!byDate.has(key)) byDate.set(key, []);
+    byDate.get(key).push(t);
+  });
 
-    return `<div class="card tap" data-a="toggle" data-key="${esc(key)}">
-      <div class="between" style="margin-bottom:7px">
-        ${statusBadge}
-        ${t.deadline ? `<span class="small muted tnum">${esc(dayMonth(t.deadline))} · ${esc(t.deadline.slice(11))}</span>` : ""}
+  let html = head;
+  byDate.forEach((items, dateKey) => {
+    if (dateKey !== "nodate") {
+      const dObj = parseISO(dateKey);
+      html += `<div class="task-date-hd"><b>${esc(fullDate(dateKey))}</b><span>${WD_FULL[(dObj.getUTCDay() + 6) % 7]}</span></div>`;
+    } else {
+      html += `<div class="task-date-hd"><b>Без срока</b><span></span></div>`;
+    }
+    html += items.map((t) => {
+      const grp = taskGroup(t);
+      const pillTone = grp === "graded" ? "ok" : grp === "submitted" ? "violet" : t.overdue ? "bad" : "blue";
+      const pillLbl = grp === "graded" ? "Оценено" : grp === "submitted" ? "Сдано" : "Выдано";
+      const dlClass = grp === "graded" ? "done" : t.overdue ? "over" : "";
+      const timeStr = t.deadline ? t.deadline.slice(11, 16) : "";
+      const scoreVal = t.graded && t.mark != null ? num(t.mark) : "–";
+      const maxVal = t.max_ball != null ? num(t.max_ball) : "—";
+
+      return `<button class="task-card" data-a="opentask" data-id="${esc(t.id)}">
+        <div class="task-top">
+          <div class="task-top-l">
+            <span class="pill ${pillTone}">${pillLbl}</span>
+            ${timeStr ? `<span class="task-dl ${dlClass}">${ico("flag")}${esc(timeStr)}</span>` : ""}
+          </div>
+          <span class="task-score ${t.graded ? "gold" : ""}">${ico("star")}${esc(scoreVal)} / ${esc(maxVal)}</span>
+        </div>
+        <div class="task-title">${esc(t.title)}</div>
+        <div class="task-meta">
+          <span class="task-meta-it">${ico("book")}<span class="trunc">${esc(t.subject)}</span></span>
+          ${t.kind ? `<span class="task-meta-it">${ico("clipboard")}<span>${esc(t.kind)}</span></span>` : ""}
+          ${t.teacher ? `<span class="task-meta-it">${ico("user")}<span class="trunc">${esc(t.teacher)}</span></span>` : ""}
+        </div>
+      </button>`;
+    }).join("");
+  });
+
+  return html;
+}
+
+function renderTaskDetail() {
+  const t = S.taskItem;
+  if (!t) return emptyBox("clipboard", "Задание не найдено", "Вернитесь к списку заданий.");
+  const grp = taskGroup(t);
+  const pillTone = grp === "graded" ? "ok" : grp === "submitted" ? "violet" : t.overdue ? "bad" : "blue";
+  const pillLbl = grp === "graded" ? "Оценено" : grp === "submitted" ? "Сдано" : "Выдано";
+  const scoreVal = t.graded && t.mark != null ? num(t.mark) : "–";
+  const maxVal = t.max_ball != null ? num(t.max_ball) : "—";
+
+  const topCard = `<div class="card">
+    <div class="task-top" style="margin-bottom:10px">
+      <div class="task-top-l">
+        <span class="pill ${pillTone}">${pillLbl}</span>
+        ${t.deadline ? `<span class="task-dl ${t.overdue ? "over" : ""}">${ico("flag")}${esc(dayMonth(t.deadline))} в ${esc(t.deadline.slice(11, 16))}</span>` : ""}
       </div>
-      <b style="display:block;font-size:16px;margin-bottom:6px">${esc(t.title)}</b>
-      <div class="chips">
-        <span class="pill">${esc(t.subject)}</span>
-        ${t.lesson_type ? `<span class="pill ${typeBadgeClass(t.lesson_type)}">${esc(t.lesson_type)}</span>` : ""}
+      <span class="task-score ${t.graded ? "gold" : ""}">${ico("star")}${esc(scoreVal)} / ${esc(maxVal)}</span>
+    </div>
+    <div style="font-size:18px;font-weight:750;line-height:1.25;margin-bottom:10px">${esc(t.title)}</div>
+    <div class="chips">
+      <span class="pill">${esc(t.subject)}</span>
+      ${t.kind ? `<span class="pill">${esc(t.kind)}</span>` : ""}
+      ${t.lesson_type ? `<span class="pill ${typeBadgeClass(t.lesson_type)}">${esc(t.lesson_type)}</span>` : ""}
+    </div>
+  </div>`;
+
+  const filesCard = t.files && t.files.length
+    ? `<div class="section-hd"><h2>Прикреплённые файлы</h2></div><div class="card">${fileList(t.files)}</div>`
+    : "";
+
+  const teacherCard = (t.teacher || t.description || t.teacher_comment) ? `<div class="card">
+    ${t.teacher ? `<div class="row"><span class="ico-box blue" style="width:38px;height:38px">${ico("user")}</span><div class="grow"><b style="display:block;font-size:15px">${esc(t.teacher)}</b><span class="tiny muted">Преподаватель</span></div></div>` : ""}
+    ${t.description ? `<div class="td-box"><div class="td-box-lbl">Комментарий</div><div class="td-box-txt">${esc(t.description)}</div></div>` : ""}
+    ${t.teacher_comment ? `<div class="td-box"><div class="td-box-lbl">Комментарий к оценке</div><div class="td-box-txt">${esc(t.teacher_comment)}</div></div>` : ""}
+  </div>` : "";
+
+  const statusText = grp === "graded"
+    ? ["ok", "check", "Данное задание уже оценено"]
+    : grp === "submitted"
+      ? ["violet", "send", "Задание отправлено на проверку"]
+      : t.overdue
+        ? ["bad", "alert", "Срок сдачи истёк"]
+        : ["ok", "check", "Задание можно выполнять"];
+
+  const attemptsCard = `<div class="section-hd"><h2>Мои попытки</h2></div>
+  <div class="card">
+    <div class="td-status-row">
+      <span class="ico-box ${statusText[0]}" style="width:36px;height:36px">${ico(statusText[1])}</span>
+      <div class="grow">
+        <b style="display:block;font-size:14px">${statusText[2]}</b>
+        <span class="tiny muted">Попытки: ${esc(t.attempts || "0")}</span>
       </div>
-      <div class="detail" ${open ? "" : "hidden"}>
-        ${t.description ? `<p>${esc(t.description)}</p>` : ""}
-        ${t.teacher_comment ? `<p class="muted"><b>Комментарий преподавателя:</b> ${esc(t.teacher_comment)}</p>` : ""}
-        ${t.teacher ? `<div class="between small muted" style="margin-bottom:8px"><span>${esc(t.teacher)}</span><span>Попытки: ${esc(t.attempts)}</span></div>` : ""}
-        ${fileList(t.files)}
-        <button class="btn sm tonal block" data-a="send" data-type="task" data-id="${esc(t.id)}">${ico("send")}Карточка и ИИ-разбор в боте</button>
-      </div>
-    </div>`;
-  }).join("");
+    </div>
+    ${t.sent_at ? `<div class="td-box"><div class="between small"><b style="color:var(--text)">Отправлено</b><span class="muted">${esc(dayMonth(t.sent_at))} в ${esc(t.sent_at.slice(11, 16))}</span></div>${t.my_comment ? `<div class="td-box-txt" style="margin-top:6px">${esc(t.my_comment)}</div>` : ""}${fileList(t.my_files)}</div>` : ""}
+  </div>`;
+
+  const actionBtn = `<button class="btn block" style="margin-top:4px" data-a="send" data-type="task" data-id="${esc(t.id)}">${ico("send")}Карточка и ИИ-разбор в боте</button>`;
+
+  return topCard + filesCard + teacherCard + attemptsCard + actionBtn;
 }
 
 // ---------------------------------------------------------------- Sub-screen: Материалы (Resources list)
@@ -1084,6 +1182,7 @@ const RENDER = {
   grades: renderGrades,
   exams: renderExams,
   tasks: renderTasks,
+  task_detail: renderTaskDetail,
   resources: renderResources,
   subject_detail: renderSubjectDetail,
   settings: renderSettings,
@@ -1136,6 +1235,7 @@ if (typeof document !== "undefined") {
       grades: "Успеваемость",
       exams: "Контроль",
       tasks: "Задания",
+      task_detail: "Детали задания",
       resources: "Материалы",
       subject_detail: (S.subj && S.subj.name) || "Предмет",
       settings: "Уведомления",
@@ -1187,9 +1287,10 @@ if (typeof document !== "undefined") {
     lastHtml = html;
     view.classList.toggle("has-weekbar", activeScreen() === "schedule");
     if (anim) {
-      view.classList.remove("enter-fade");
+      const cls = anim === "left" ? "enter-left" : anim === "right" ? "enter-right" : "enter-fade";
+      view.classList.remove("enter-fade", "enter-left", "enter-right");
       void view.offsetWidth;
-      view.classList.add("enter-fade");
+      view.classList.add(cls);
     }
   }
 
@@ -1198,7 +1299,7 @@ if (typeof document !== "undefined") {
     renderTopbar(id);
     renderDock();
     try { if (tg && tg.BackButton) S.sub ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) {}
-    if (!data && id !== "home") {
+    if (!data && id !== "home" && id !== "task_detail") {
       show(SKELETON, opts.anim);
       return;
     }
@@ -1268,16 +1369,16 @@ if (typeof document !== "undefined") {
     }
   }
 
-  const repaint = () => {
+  const repaint = (anim = false) => {
     const id = activeScreen();
-    const e = cget(pathFor(id));
-    paint(id, (e && e.data) || (id === "home" ? {} : null), { anim: false });
+    const e = pathFor(id) ? cget(pathFor(id)) : null;
+    paint(id, (e && e.data) || (id === "home" ? {} : null), { anim });
   };
 
   const goBack = () => {
     if (!sheetBg.hidden) { closeSheet(); return; }
-    if (S.sub === "subject_detail") S.sub = null;
-    else S.sub = null;
+    if (S.sub === "task_detail") { S.sub = "tasks"; S.taskItem = null; repaint("right"); return; }
+    S.sub = null;
     S.open.clear();
     load({ anim: true });
   };
@@ -1346,8 +1447,15 @@ if (typeof document !== "undefined") {
     },
     nbsubj: (el) => { S.nbSubj = el.dataset.k; repaint(); },
     examtab: (el) => { S.examTab = el.dataset.k; repaint(); },
-    tasktab: (el) => { S.taskTab = el.dataset.k; repaint(); },
-    tasksubj: (el) => { S.taskSubj = el.dataset.k; repaint(); },
+    tasktab: (el) => { const prev = TASK_TABS_ORDER.indexOf(S.taskTab), next = TASK_TABS_ORDER.indexOf(el.dataset.k); S.taskTab = el.dataset.k; repaint(next > prev ? "left" : next < prev ? "right" : false); },
+    tasksubj: (el) => { S.taskSubj = el.dataset.k; if (el.dataset.k === "all") S.taskSoon = false; repaint(); },
+    tasksoon: () => { S.taskSoon = !S.taskSoon; repaint(); },
+    opentask: (el) => {
+      const e = cget(pathFor("tasks"));
+      const found = ((e && e.data && e.data.tasks) || []).find((x) => String(x.id) === String(el.dataset.id));
+      if (!found) return;
+      S.taskItem = found; S.sub = "task_detail"; repaint("left");
+    },
     reskind: (el) => { S.resKind = el.dataset.k; repaint(); },
     notifbranch: (el) => { S.notifBranch = el.dataset.k; repaint(); },
     toggle: (el, ev) => {
@@ -1421,6 +1529,64 @@ if (typeof document !== "undefined") {
     saveNotifPref(el.dataset.key, el.value); repaint();
     toast(`Время: ${el.value} ⏰`); haptic("success");
   });
+
+
+  // Horizontal left/right swipe for Schedule days and Tasks categories
+  let swX = 0, swY = 0, swActive = false;
+  view.addEventListener("touchstart", (ev) => {
+    if (ev.touches.length !== 1) { swActive = false; return; }
+    if (ev.target.closest(".h-pills")) { swActive = false; return; }
+    const id = activeScreen();
+    if (id !== "schedule" && id !== "tasks") { swActive = false; return; }
+    swX = ev.touches[0].clientX;
+    swY = ev.touches[0].clientY;
+    swActive = true;
+  }, { passive: true });
+
+  view.addEventListener("touchend", (ev) => {
+    if (!swActive || !ev.changedTouches.length) return;
+    swActive = false;
+    const dx = ev.changedTouches[0].clientX - swX;
+    const dy = ev.changedTouches[0].clientY - swY;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    const dir = dx < 0 ? 1 : -1; // swipe left => next (+1), swipe right => prev (-1)
+    const id = activeScreen();
+
+    if (id === "tasks") {
+      const idx = TASK_TABS_ORDER.indexOf(S.taskTab);
+      const next = idx + dir;
+      if (next >= 0 && next < TASK_TABS_ORDER.length) {
+        S.taskTab = TASK_TABS_ORDER[next];
+        haptic();
+        repaint(dir > 0 ? "left" : "right");
+      }
+      return;
+    }
+
+    if (id === "schedule") {
+      const e = cget(pathFor("schedule"));
+      const d = e && e.data;
+      const mon = parseISO((d && d.monday) || mondayOf(S.week));
+      const allLessons = (d && d.lessons) || [];
+      const hasSun = allLessons.some((l) => l.date === iso(addDays(mon, 6)));
+      const maxIdx = hasSun ? 6 : 5;
+      const curIdx = Math.round((parseISO(S.day || iso(mon)) - mon) / 864e5);
+      const nextIdx = curIdx + dir;
+      haptic();
+      if (nextIdx >= 0 && nextIdx <= maxIdx) {
+        S.day = iso(addDays(mon, nextIdx));
+        repaint(dir > 0 ? "left" : "right");
+      } else if (dir > 0 && S.week < 8) {
+        S.week += 1;
+        S.day = mondayOf(S.week);
+        load({ anim: "left" });
+      } else if (dir < 0 && S.week > -8) {
+        S.week -= 1;
+        S.day = iso(addDays(parseISO(mondayOf(S.week)), 5));
+        load({ anim: "right" });
+      }
+    }
+  }, { passive: true });
 
   if (tg) {
     try { tg.BackButton && tg.BackButton.onClick(goBack); } catch (e) {}
@@ -1510,5 +1676,5 @@ function demoApi(path, method, body) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { renderHome, renderSchedule, renderStudy, renderSubjectDetail, renderGpa, renderNb, renderGrades, renderExams, renderTasks, renderResources, renderCabinet, renderSettings, demoApi, S, esc, pathFor };
+  module.exports = { renderHome, renderSchedule, renderStudy, renderSubjectDetail, renderGpa, renderNb, renderGrades, renderExams, renderTasks, renderTaskDetail, renderResources, renderCabinet, renderSettings, demoApi, S, esc, pathFor };
 }
