@@ -58,6 +58,12 @@ function leftLabel(m) {
   return m < 0 ? `просрочено ${t}` : `через ${t}`;
 }
 
+function liveBar(l, now) {
+  const a = toMin(l.start), b = toMin(l.end), m = Math.max(a, Math.min(b, now));
+  const p = Math.round(((m - a) / Math.max(b - a, 1)) * 100);
+  return `<div class="live-track" role="progressbar" aria-valuenow="${p}"><i style="width:${p}%"></i><em style="left:${p}%"></em></div><div class="live-labels"><span>Прошло ${m - a} мин</span><span>Осталось ${b - m} мин</span></div>`;
+}
+
 // ---------------------------------------------------------------- SVG Icons
 const ICON = {
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -71,10 +77,10 @@ const ICON = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   pin: '<path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-5h6v5"/>',
   user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-3.5 3.8-5.5 7-5.5s6 2 7 5.5"/>',
-  coffee: '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/>',
+  coffee: '<g transform="translate(0 -2.5)"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/></g>',
   award: '<circle cx="12" cy="8" r="5"/><path d="M8.5 12.5 7 21l5-2.5L17 21l-1.5-8.5"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
-  check: '<rect x="3" y="4" width="18" height="18" rx="3"/><path d="m9 12 2 2 4-4"/>',
+  check: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m9 12 2 2 4-4"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
   book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6"/>',
@@ -82,8 +88,8 @@ const ICON = {
   zip: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>',
   send: '<path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
-  wallet: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/>',
-  bell: '<path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/>',
+  wallet: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 9h18M16 14h2"/>',
+  bell: '<g transform="translate(0 -1)"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/></g>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
   moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
@@ -149,12 +155,14 @@ const DEFAULT_NOTIF_PREFS = {
 function getNotifPrefs(serverPrefs) {
   let saved = {};
   try { saved = JSON.parse((typeof localStorage !== "undefined" && localStorage.getItem(LS + "notif_prefs")) || "{}") || {}; } catch (e) {}
-  return { ...DEFAULT_NOTIF_PREFS, ...(serverPrefs || {}), ...saved };
+  return { ...DEFAULT_NOTIF_PREFS, ...saved, ...(serverPrefs || {}) };
 }
 function saveNotifPref(key, val) {
   let saved = {};
   try { saved = JSON.parse((typeof localStorage !== "undefined" && localStorage.getItem(LS + "notif_prefs")) || "{}") || {}; } catch (e) {}
   saved[key] = String(val);
+  const c = cget("settings");
+  if (c && c.data && c.data.prefs) c.data.prefs[key] = String(val);
   try { if (typeof localStorage !== "undefined") localStorage.setItem(LS + "notif_prefs", JSON.stringify(saved)); } catch (e) {}
 }
 
@@ -245,10 +253,10 @@ function hydrateDashboard(d) {
 
 // ---------------------------------------------------------------- routing helpers
 const activeScreen = () => S.sub || S.tab;
-const activeSemFor = (id) => String(S.sem[id] || S.curSem || "13");
+const activeSemFor = () => String(S.sem.all || S.curSem || "13");
 
 function pathFor(id) {
-  const sem = S.sem[id];
+  const sem = S.sem.all;
   const sq = sem && sem !== S.curSem ? `?semester=${sem}` : "";
   switch (id) {
     case "home": return "dashboard";
@@ -307,6 +315,10 @@ function userProfile() {
   return { name: first, photo: u && u.photo_url ? u.photo_url : "", initial };
 }
 
+const picker = (key, names, val) => names.length > 1
+  ? `<select class="picker" data-sel="${key}" aria-label="Предмет"><option value="all">Все предметы</option>${names.map((n) => `<option value="${esc(n)}"${n === val ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`
+  : "";
+
 // ---------------------------------------------------------------- Screen 1: Главная (Home)
 function renderHome(d) {
   const sched = (d && d.schedule) || (cget(`schedule?week=0&m=${mondayOf(0)}`) || {}).data;
@@ -361,12 +373,7 @@ function renderHome(d) {
     const dObj = parseISO(target.date);
     const dayLbl = target.date === today ? "Сегодня" : WD_FULL[(dObj.getUTCDay() + 6) % 7];
     const metaBits = [target.room, target.building, target.type].filter(Boolean).join(" · ");
-    let prog = "";
-    if (isLive) {
-      const a = toMin(target.start), b = toMin(target.end);
-      const pct = Math.max(4, Math.min(100, Math.round(((now.min - a) / Math.max(b - a, 1)) * 100)));
-      prog = `<div class="prog-bar"><i style="width:${pct}%"></i></div>`;
-    }
+    const prog = isLive ? liveBar(target, now.min) : "";
     nextHtml += `<div class="next-card ${isLive ? "live" : ""}" data-a="tab" data-tab="schedule" role="button">
       <div class="next-top">
         <span class="next-top-l">${isLive ? '<span class="live-dot"></span>' : ico("clock")}<span>${esc(dayLbl)}, ${esc(target.start)}</span></span>
@@ -390,7 +397,7 @@ function renderHome(d) {
     .filter((t) => t.mLeft == null || t.mLeft >= 0)
     .sort((a, b) => (a.mLeft ?? 9e9) - (b.mLeft ?? 9e9));
 
-  let todayHtml = `<div class="section-hd"><h2>Сегодня</h2><span class="small muted">${esc(dayMonth(today))}</span></div>`;
+  let todayHtml = `<div class="section-hd"><h2>Дедлайны</h2><span class="small muted">${esc(dayMonth(today))}</span></div>`;
   if (!activeTasks.length) {
     todayHtml += `<button class="event-card" data-a="open" data-sub="tasks">
       <div class="ico-box ok">${ico("check")}</div>
@@ -400,7 +407,7 @@ function renderHome(d) {
       </div>
     </button>`;
   } else {
-    todayHtml += activeTasks.slice(0, 3).map((t) => {
+    todayHtml += activeTasks.slice(0, 2).map((t) => {
       const urgent = t.mLeft != null && t.mLeft < 2880;
       return `<button class="event-card" data-a="open" data-sub="tasks">
         <div class="ico-box ${urgent ? "warn" : "blue"}">${ico("clipboard")}</div>
@@ -424,7 +431,7 @@ function renderHome(d) {
     });
   });
   allAbs.sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  allAbs.slice(0, 2).forEach((a) => {
+  allAbs.slice(0, 1).forEach((a) => {
     const dateLbl = a.date === today ? "Сегодня" : dayMonth(a.date);
     freshItems.push(`<button class="event-card" data-a="open" data-sub="nb">
       <div class="ico-box bad">${ico("alert")}</div>
@@ -463,7 +470,7 @@ function renderHome(d) {
     newHtml = `<div class="section-hd"><h2>Новое</h2></div>` + freshItems.join("");
   }
 
-  return metricsHtml + nextHtml + todayHtml + newHtml;
+  return nextHtml + metricsHtml + todayHtml + newHtml;
 }
 
 // ---------------------------------------------------------------- Screen 2: Расписание (Schedule)
@@ -515,24 +522,17 @@ function renderSchedule(d) {
   </div>`;
 
   if (d && d.published === false) {
-    return stripHtml + emptyBox("calendar", "Неделя не опубликована", "Университет пока не выложил расписание на эту неделю.") + weekBar;
+    return weekBar + stripHtml + emptyBox("calendar", "Неделя не опубликована", "Университет пока не выложил расписание на эту неделю.");
   }
 
   const cur = days.find((x) => x.iso === S.day) || days[0];
   const lessons = cur.lessons;
   const isToday = cur.iso === today;
-  const doneCount = isToday ? lessons.filter((l) => now.min >= toMin(l.end)).length : 0;
-  const leftCount = isToday ? lessons.filter((l) => now.min < toMin(l.end)).length : lessons.length;
-
   const dayHeader = `<div class="day-head">
     <div>
       <h2>${WD_FULL[cur.i]}</h2>
       <div class="sub">${esc(dayMonth(cur.iso))}${lessons.length ? ` · ${pairsWord(lessons.length)}` : " · Выходной"}</div>
     </div>
-    ${lessons.length ? `<div class="day-stat">
-      <span class="day-counter">${doneCount} / ${pairsWord(lessons.length)}</span>
-      ${isToday && leftCount > 0 ? `<span class="tiny muted">Впереди ${pairsWord(leftCount)}</span>` : ""}
-    </div>` : ""}
   </div>`;
 
   if (!lessons.length) {
@@ -540,7 +540,7 @@ function renderSchedule(d) {
     const jumpBtn = isSun
       ? `<button class="btn sm tonal" data-a="week" data-dir="1">Расписание на понедельник →</button>`
       : "";
-    return stripHtml + dayHeader + emptyBox("coffee", isSun ? "Воскресенье — выходной" : "В этот день пар нет", "Можно отдохнуть, закрыть задания или подготовиться к семинарам.", jumpBtn) + weekBar;
+    return weekBar + stripHtml + dayHeader + emptyBox("coffee", isSun ? "Воскресенье — выходной" : "В этот день пар нет", "Можно отдохнуть, закрыть задания или подготовиться к семинарам.", jumpBtn);
   }
 
   let bodyHtml = "";
@@ -577,12 +577,12 @@ function renderSchedule(d) {
         ${l.teacher ? `<span class="lesson-meta-item trunc">${ico("user")}<span class="trunc">${esc(l.teacher)}</span></span>` : ""}
       </div>
       ${place ? `<div class="lesson-room">${ico("pin")}<span>${esc(place)}</span></div>` : ""}
-      ${st.state === "now" ? `<div class="prog-bar"><i style="width:${st.pct}%"></i></div>` : ""}
+      ${st.state === "now" ? liveBar(l, now.min) : ""}
       ${extraRows.length ? `<dl class="lesson-extra detail" ${open ? "" : "hidden"}>${extraRows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
     </div>`;
   });
 
-  return stripHtml + dayHeader + bodyHtml + weekBar;
+  return weekBar + stripHtml + dayHeader + bodyHtml;
 }
 
 // ---------------------------------------------------------------- Screen 3: Учёба (Study Hub + Subjects)
@@ -694,7 +694,7 @@ function renderSubjectDetail(d) {
 function renderGpa(d) {
   const p = (d && d.perf) || { subjects: [], credits: 0 };
   const contract = (cget("contract") || {}).data;
-  const gpa = p.gpa_calc != null ? Number(p.gpa_calc).toFixed(2) : (contract && contract.gpa != null ? Number(contract.gpa).toFixed(2) : "—");
+  const gpa = p.gpa_calc != null ? Number(p.gpa_calc).toFixed(2) : (activeSemFor() === S.curSem && contract && contract.gpa != null ? Number(contract.gpa).toFixed(2) : "—");
   const ok = gpa !== "—" && Number(gpa) >= 2.4;
 
   const summary = `<div class="card">
@@ -737,11 +737,7 @@ function renderNb(d) {
   const subjNames = rows.map((x) => x.subject);
   if (S.nbSubj !== "all" && !subjNames.includes(S.nbSubj)) S.nbSubj = "all";
 
-  const pillsHtml = subjNames.length
-    ? `<div class="h-pills"><button class="h-pill ${S.nbSubj === "all" ? "on" : ""}" data-a="nbsubj" data-k="all">Все</button>${subjNames.map((n) =>
-        `<button class="h-pill ${S.nbSubj === n ? "on" : ""}" data-a="nbsubj" data-k="${esc(n)}">${esc(n)}</button>`
-      ).join("")}</div>`
-    : "";
+  const pillsHtml = picker("nbSubj", subjNames, S.nbSubj);
 
   const targetRows = S.nbSubj === "all" ? rows : rows.filter((x) => x.subject === S.nbSubj);
   const unexcH = targetRows.reduce((a, x) => a + Number(x.hours || 0), 0);
@@ -903,12 +899,7 @@ function renderTasks(d) {
   if (S.taskSubj !== "all" && !subjNames.includes(S.taskSubj)) S.taskSubj = "all";
   if (!TASK_TABS_ORDER.includes(S.taskTab)) S.taskTab = "issued";
 
-  // Horizontal pills: Скоро срок + Все + Subjects
-  const pillsHtml = `<div class="h-pills">
-    <button class="h-pill soon ${S.taskSoon ? "on" : ""}" data-a="tasksoon">Скоро срок</button>
-    <button class="h-pill ${S.taskSubj === "all" && !S.taskSoon ? "on" : ""}" data-a="tasksubj" data-k="all">Все</button>
-    ${subjNames.map((n) => `<button class="h-pill ${S.taskSubj === n ? "on" : ""}" data-a="tasksubj" data-k="${esc(n)}">${esc(n)}</button>`).join("")}
-  </div>`;
+  const pillsHtml = `<div class="filters">${picker("taskSubj", subjNames, S.taskSubj)}<button class="h-pill soon ${S.taskSoon ? "on" : ""}" data-a="tasksoon">Скоро срок</button></div>`;
 
   let base = S.taskSubj === "all" ? all : all.filter((t) => t.subject === S.taskSubj);
   if (S.taskSoon) {
@@ -1209,7 +1200,7 @@ if (typeof document !== "undefined") {
 
   function renderDock() {
     $("tabsIn").innerHTML = TABS.map((t) =>
-      `<button class="tab ${S.tab === t.id && !S.sub ? "on" : ""}" data-a="tab" data-tab="${t.id}">${ico(t.icon)}<span>${t.label}</span></button>`
+      `<button class="tab ${S.tab === t.id ? "on" : ""}" data-a="tab" data-tab="${t.id}">${ico(t.icon)}<span>${t.label}</span></button>`
     ).join("");
   }
 
@@ -1266,8 +1257,8 @@ if (typeof document !== "undefined") {
 
   function applyTheme(light) {
     document.documentElement.dataset.theme = light ? "light" : "dark";
-    const bgHex = light ? "#f2f4f8" : "#0b0e14";
-    const barHex = light ? "#ffffff" : "#111620";
+    const bgHex = light ? "#f2f4f8" : "#0e1014";
+    const barHex = light ? "#ffffff" : "#181b22";
     try {
       tg && tg.setHeaderColor && tg.setHeaderColor(bgHex);
       tg && tg.setBackgroundColor && tg.setBackgroundColor(bgHex);
@@ -1285,8 +1276,7 @@ if (typeof document !== "undefined") {
     if (html === lastHtml && !anim) return;
     view.innerHTML = html;
     lastHtml = html;
-    view.classList.toggle("has-weekbar", activeScreen() === "schedule");
-    if (anim) {
+        if (anim) {
       const cls = anim === "left" ? "enter-left" : anim === "right" ? "enter-right" : "enter-fade";
       view.classList.remove("enter-fade", "enter-left", "enter-right");
       void view.offsetWidth;
@@ -1375,12 +1365,14 @@ if (typeof document !== "undefined") {
     paint(id, (e && e.data) || (id === "home" ? {} : null), { anim });
   };
 
+  const stack = [];
+  const go = (sub) => { stack.push({ sub: S.sub, y: window.scrollY, subj: S.subj, task: S.taskItem }); S.sub = sub; S.open.clear(); window.scrollTo(0, 0); };
   const goBack = () => {
     if (!sheetBg.hidden) { closeSheet(); return; }
-    if (S.sub === "task_detail") { S.sub = "tasks"; S.taskItem = null; repaint("right"); return; }
-    S.sub = null;
-    S.open.clear();
+    const p = stack.pop() || { sub: null, y: 0 };
+    S.sub = p.sub; S.subj = p.subj || S.subj; S.taskItem = p.task; S.open.clear();
     load({ anim: true });
+    window.scrollTo(0, p.y);
   };
 
   async function handleZip(el, sendToChat) {
@@ -1422,25 +1414,24 @@ if (typeof document !== "undefined") {
   }
 
   const actions = {
-    tab: (el) => { const t = el.dataset.tab; if (S.tab !== t || S.sub) { S.tab = t; S.sub = null; S.open.clear(); load(); } },
-    open: (el) => { S.sub = el.dataset.sub; S.open.clear(); load(); },
+    tab: (el) => { const t = el.dataset.tab; if (S.tab !== t || S.sub) { S.tab = t; S.sub = null; stack.length = 0; S.open.clear(); window.scrollTo(0, 0); load(); } },
+    open: (el) => { go(el.dataset.sub); load(); },
     opensubj: (el) => {
       S.subj = { id: el.dataset.id, name: el.dataset.name, credit: Number(el.dataset.credit || 0), load: Number(el.dataset.load || 0), kind: el.dataset.kind || "" };
-      S.resKind = "all"; S.sub = "subject_detail"; S.open.clear(); load();
+      S.resKind = "all"; go("subject_detail"); load();
     },
     back: goBack,
     refresh: () => load({ force: true, anim: false }),
     retry: () => load({ force: true }),
     week: (el) => { S.week += Number(el.dataset.dir); S.day = null; load(); },
-    weekreset: () => { if (S.week !== 0) { S.week = 0; S.day = null; load(); } },
+    weekreset: () => { S.week = 0; S.day = null; load(); },
     day: (el) => { S.day = el.dataset.day; repaint(); },
     sempicker: openSemSheet,
     sempick: (el) => {
       const id = activeScreen(), code = el.dataset.code;
       closeSheet();
       if (!code || code === activeSemFor(id)) return;
-      S.sem[id] = code;
-      if (id === "study") { S.sem.grades = code; S.sem.gpa = code; }
+      S.sem.all = code;
       if (id === "exams") S.examTab = null;
       S.open.clear();
       load();
@@ -1454,7 +1445,7 @@ if (typeof document !== "undefined") {
       const e = cget(pathFor("tasks"));
       const found = ((e && e.data && e.data.tasks) || []).find((x) => String(x.id) === String(el.dataset.id));
       if (!found) return;
-      S.taskItem = found; S.sub = "task_detail"; repaint("left");
+      go("task_detail"); S.taskItem = found; repaint("left");
     },
     reskind: (el) => { S.resKind = el.dataset.k; repaint(); },
     notifbranch: (el) => { S.notifBranch = el.dataset.k; repaint(); },
@@ -1531,62 +1522,53 @@ if (typeof document !== "undefined") {
   });
 
 
-  // Horizontal left/right swipe for Schedule days and Tasks categories
-  let swX = 0, swY = 0, swActive = false;
-  view.addEventListener("touchstart", (ev) => {
-    if (ev.touches.length !== 1) { swActive = false; return; }
-    if (ev.target.closest(".h-pills")) { swActive = false; return; }
-    const id = activeScreen();
-    if (id !== "schedule" && id !== "tasks") { swActive = false; return; }
-    swX = ev.touches[0].clientX;
-    swY = ev.touches[0].clientY;
-    swActive = true;
+  document.addEventListener("change", (ev) => {
+    const el = ev.target.closest("select[data-sel]");
+    if (el) { S[el.dataset.sel] = el.value; repaint(); }
+  });
+
+  let swX = 0, swY = 0, swOn = false;
+  document.addEventListener("touchstart", (ev) => {
+    swOn = ev.touches.length === 1 && sheetBg.hidden && !ev.target.closest("input, select, .dock, .topbar");
+    if (swOn) { swX = ev.touches[0].clientX; swY = ev.touches[0].clientY; }
   }, { passive: true });
+  document.addEventListener("touchcancel", () => { swOn = false; }, { passive: true });
+  document.addEventListener("touchend", (ev) => {
+    if (!swOn || !ev.changedTouches.length) return;
+    swOn = false;
+    const dx = ev.changedTouches[0].clientX - swX, dy = ev.changedTouches[0].clientY - swY;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+    const dir = dx < 0 ? 1 : -1, side = dir > 0 ? "left" : "right";
+    if (S.sub && dir < 0 && swX < 32) { goBack(); return; }
 
-  view.addEventListener("touchend", (ev) => {
-    if (!swActive || !ev.changedTouches.length) return;
-    swActive = false;
-    const dx = ev.changedTouches[0].clientX - swX;
-    const dy = ev.changedTouches[0].clientY - swY;
-    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-    const dir = dx < 0 ? 1 : -1; // swipe left => next (+1), swipe right => prev (-1)
-    const id = activeScreen();
-
-    if (id === "tasks") {
-      const idx = TASK_TABS_ORDER.indexOf(S.taskTab);
-      const next = idx + dir;
-      if (next >= 0 && next < TASK_TABS_ORDER.length) {
-        S.taskTab = TASK_TABS_ORDER[next];
-        haptic();
-        repaint(dir > 0 ? "left" : "right");
+    if (activeScreen() === "schedule") {
+      const d = (cget(pathFor("schedule")) || {}).data;
+      const mon = parseISO(mondayOf(S.week));
+      const maxIdx = ((d && d.lessons) || []).some((l) => l.date === iso(addDays(mon, 6))) ? 6 : 5;
+      const next = Math.round((parseISO(S.day || iso(mon)) - mon) / 864e5) + dir;
+      if (next >= 0 && next <= maxIdx) { haptic(); S.day = iso(addDays(mon, next)); repaint(side); }
+      else if (Math.abs(S.week + dir) <= 8) {
+        haptic(); S.week += dir;
+        S.day = iso(addDays(parseISO(mondayOf(S.week)), dir > 0 ? 0 : 5));
+        load({ anim: side });
       }
       return;
     }
 
-    if (id === "schedule") {
-      const e = cget(pathFor("schedule"));
-      const d = e && e.data;
-      const mon = parseISO((d && d.monday) || mondayOf(S.week));
-      const allLessons = (d && d.lessons) || [];
-      const hasSun = allLessons.some((l) => l.date === iso(addDays(mon, 6)));
-      const maxIdx = hasSun ? 6 : 5;
-      const curIdx = Math.round((parseISO(S.day || iso(mon)) - mon) / 864e5);
-      const nextIdx = curIdx + dir;
-      haptic();
-      if (nextIdx >= 0 && nextIdx <= maxIdx) {
-        S.day = iso(addDays(mon, nextIdx));
-        repaint(dir > 0 ? "left" : "right");
-      } else if (dir > 0 && S.week < 8) {
-        S.week += 1;
-        S.day = mondayOf(S.week);
-        load({ anim: "left" });
-      } else if (dir < 0 && S.week > -8) {
-        S.week -= 1;
-        S.day = iso(addDays(parseISO(mondayOf(S.week)), 5));
-        load({ anim: "right" });
-      }
-    }
+    const btns = [...view.querySelectorAll(".seg button")];
+    const n = btns[btns.findIndex((b) => b.classList.contains("on")) + dir];
+    if (!n || !btns.some((b) => b.classList.contains("on"))) return;
+    haptic();
+    actions[n.dataset.a](n, ev);
+    view.classList.remove("enter-fade", "enter-left", "enter-right");
+    void view.offsetWidth;
+    view.classList.add(`enter-${side}`);
   }, { passive: true });
+
+  // живое обновление ползунка пары
+  setInterval(() => {
+    if (!document.hidden && sheetBg.hidden && /^(home|schedule)$/.test(activeScreen())) repaint();
+  }, 20000);
 
   if (tg) {
     try { tg.BackButton && tg.BackButton.onClick(goBack); } catch (e) {}

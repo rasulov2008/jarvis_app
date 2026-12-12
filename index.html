@@ -14,8 +14,8 @@
       try { saved = localStorage.getItem("jv3:theme"); } catch (e) {}
       var light = saved === "light";
       document.documentElement.dataset.theme = light ? "light" : "dark";
-      var bg = light ? "#f2f4f8" : "#0b0e14";
-      var bar = light ? "#ffffff" : "#111620";
+      var bg = light ? "#f2f4f8" : "#0e1014";
+      var bar = light ? "#ffffff" : "#181b22";
       if (tg) {
         try { tg.ready(); } catch (e) {}
         try { tg.expand(); } catch (e) {}
@@ -54,7 +54,7 @@
     })();
   </script>
   <style>
-    :root{--bg:#0b0e14;--card:#141923;--text:#f3f5f8;--skel:#161c28}
+    :root{--bg:#0e1014;--card:#181b22;--text:#f3f5f8;--skel:#161c28}
     [data-theme="light"]{--bg:#f2f4f8;--card:#ffffff;--text:#0f172a;--skel:#e4e8f0}
     html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Display","Inter","Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
     .skel-boot{border-radius:18px;background:var(--skel);margin:12px 16px}
