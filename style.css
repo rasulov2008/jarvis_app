@@ -1245,3 +1245,14 @@ main#view.has-weekbar {
 main#view{padding-bottom:calc(var(--dock-h) + env(safe-area-inset-bottom,0px) + 32px);min-height:70vh}
 .toast{bottom:calc(var(--dock-h) + env(safe-area-inset-bottom,0px) + 22px)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ===== v6: полноэкранный режим Telegram и правки со скриншотов ===== */
+.topbar{padding-top:calc(var(--top-inset, env(safe-area-inset-top, 0px)) + 8px)}
+.dock{bottom:calc(max(var(--bottom-inset, 0px), env(safe-area-inset-bottom, 0px)) + 8px)}
+main#view{padding-bottom:calc(var(--dock-h) + max(var(--bottom-inset, 0px), env(safe-area-inset-bottom, 0px)) + 36px)}
+.toast{bottom:calc(var(--dock-h) + max(var(--bottom-inset, 0px), env(safe-area-inset-bottom, 0px)) + 24px)}
+.stat-box{padding:12px 4px}
+.stat-box b{white-space:nowrap;font-size:14px;letter-spacing:-.01em}
+.stat-box span{white-space:nowrap}
+.menu-row .grow b,.menu-sub{white-space:normal}
+.sem-btn{white-space:nowrap}

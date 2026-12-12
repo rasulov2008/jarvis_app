@@ -360,7 +360,8 @@ function renderHome(d) {
 
   // 2. Следующая пара
   const now = nowTk(), today = now.iso;
-  const lessons = ((sched && sched.lessons) || []).slice().sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+  const nextWk = (cget(`schedule?week=1&m=${mondayOf(1)}`) || {}).data;
+  const lessons = [...((sched && sched.lessons) || []), ...((nextWk && nextWk.lessons) || [])].sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
   const todayLessons = lessons.filter((l) => l.date === today);
   const live = todayLessons.find((l) => now.min >= toMin(l.start) && now.min < toMin(l.end));
   const nextToday = todayLessons.find((l) => toMin(l.start) > now.min);
@@ -1082,12 +1083,12 @@ function renderCabinet(c) {
   const actionsCard = `<div class="card flush">
     <button class="menu-row" data-a="open" data-sub="settings">
       <span class="ico-box blue" style="width:38px;height:38px">${ico("bell")}</span>
-      <span class="grow"><b>Уведомления и расписание опроса</b><span class="menu-sub">Бот Джарвис и Helper / HEMIS</span></span>
+      <span class="grow"><b>Уведомления</b><span class="menu-sub">Бот и HEMIS</span></span>
       <span class="muted">${ico("right")}</span>
     </button>
     <button class="menu-row" data-a="theme">
-      <span class="ico-box violet" style="width:38px;height:38px">${ico(isLight ? "moon" : "sun")}</span>
-      <span class="grow"><b>Тема оформления</b><span class="menu-sub">${isLight ? "Светлая (нажмите для тёмной)" : "Тёмная графитовая"}</span></span>
+      <span class="ico-box violet" style="width:38px;height:38px">${ico(isLight ? "sun" : "moon")}</span>
+      <span class="grow"><b>Тема оформления</b><span class="menu-sub">${isLight ? "Светлая" : "Тёмная"}</span></span>
       <span class="switch ${isLight ? "" : "on"}"></span>
     </button>
   </div>`;
@@ -1198,6 +1199,20 @@ if (typeof document !== "undefined") {
   const SKELETON = '<div class="skel" style="height:82px"></div><div class="skel" style="height:124px"></div><div class="skel" style="height:90px"></div>';
   let toastTimer = 0, lastHtml = "";
 
+  function applyInsets() {
+    if (!tg) return;
+    const cs = getComputedStyle(document.documentElement), v = (n) => parseFloat(cs.getPropertyValue(n)) || 0;
+    const sa = tg.safeAreaInset || {}, ca = tg.contentSafeAreaInset || {};
+    let top = Math.max(sa.top || 0, v("--tg-safe-area-inset-top")) + Math.max(ca.top || 0, v("--tg-content-safe-area-inset-top"));
+    if (tg.isFullscreen && top < 56) top = Math.max(top, 88);
+    const bot = Math.max(sa.bottom || 0, v("--tg-safe-area-inset-bottom"));
+    const st = document.documentElement.style;
+    st.setProperty("--top-inset", top + "px");
+    st.setProperty("--bottom-inset", bot + "px");
+  }
+  applyInsets();
+  try { ["safeAreaChanged", "contentSafeAreaChanged", "fullscreenChanged", "viewportChanged"].forEach((e) => tg && tg.onEvent(e, applyInsets)); } catch (e) {}
+
   function renderDock() {
     $("tabsIn").innerHTML = TABS.map((t) =>
       `<button class="tab ${S.tab === t.id ? "on" : ""}" data-a="tab" data-tab="${t.id}">${ico(t.icon)}<span>${t.label}</span></button>`
@@ -1234,9 +1249,9 @@ if (typeof document !== "undefined") {
 
     const backBtn = S.sub ? `<button class="icon-btn" data-a="back" aria-label="Назад">${ico("left")}</button>` : "";
     const semPill = semScreens.has(id)
-      ? `<button class="sem-btn" data-a="sempicker">${semNo(activeSemFor(id))}-semestr${ico("down")}</button>`
+      ? `<button class="sem-btn" data-a="sempicker">${semNo(activeSemFor(id))} семестр${ico("down")}</button>`
       : id === "schedule"
-        ? `<span class="sem-btn" style="pointer-events:none">${semNo(S.curSem)}-semestr</span>`
+        ? `<span class="sem-btn" style="pointer-events:none">${semNo(S.curSem)} семестр</span>`
         : "";
     const refBtn = `<button class="icon-btn" id="refreshBtn" data-a="refresh" aria-label="Обновить">${ico("refresh")}</button>`;
 
@@ -1322,6 +1337,12 @@ if (typeof document !== "undefined") {
     return { today: nowTk().iso, semesters: sems, schedule: val(schedule), tasks: val(tasks), nb: val(nb), grades: val(grades), exams: val(exams), contract: val(contract) };
   }
 
+  const prefetchNext = () => {
+    const p = `schedule?week=1&m=${mondayOf(1)}`, c = cget(p);
+    if (c && Date.now() - c.t < TTL.schedule) return;
+    api(p).then((x) => { cset(p, x); if (activeScreen() === "home") repaint(); }).catch(() => {});
+  };
+
   async function load(opts = {}) {
     const { force = false, anim = true } = opts;
     const my = ++reqId, id = activeScreen();
@@ -1332,6 +1353,7 @@ if (typeof document !== "undefined") {
     if (cached && cached.data) paint(id, cached.data, { anim, token: my });
     else paint(id, id === "home" ? {} : null, { anim, token: my });
 
+    if (id === "home") prefetchNext();
     if (cached && !force && Date.now() - cached.t < ttlOf(id)) { setBusy(false); return; }
 
     setBusy(true);

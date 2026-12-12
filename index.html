@@ -23,6 +23,7 @@
         try { tg.setBackgroundColor && tg.setBackgroundColor(bg); } catch (e) {}
         try { tg.setBottomBarColor && tg.setBottomBarColor(bar); } catch (e) {}
         try { tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
+        try { if (/^(android|ios)/.test(tg.platform || "") && !tg.isFullscreen && tg.requestFullscreen) tg.requestFullscreen(); } catch (e) {}
       }
       var params = new URLSearchParams(location.search);
       var api = window.resolveApiUrl ? window.resolveApiUrl(params.get("api")) : "";
