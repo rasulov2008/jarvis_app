@@ -46,6 +46,21 @@ function nowTk() {
   const g = (t) => Number(p.find((x) => x.type === t).value);
   return { iso: `${g("year")}-${pad(g("month"))}-${pad(g("day"))}`, min: (g("hour") % 24) * 60 + g("minute") };
 }
+// Подпись «обновлено» сверху справа: время, когда бот в последний раз реально получил данные от HEMIS
+// (updated_at с сервера); если сервер его не прислал — время последней загрузки этого экрана в приложении.
+function updatedLabel(data, path) {
+  let ms = null;
+  if (data && data.updated_at) { const t = Date.parse(data.updated_at); if (!Number.isNaN(t)) ms = t; }
+  if (ms == null && path) { const e = cget(path); if (e && e.t) ms = e.t; }
+  if (ms == null) return "";
+  const fmt = (d) => {
+    const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d);
+    const g = (t) => p.find((x) => x.type === t).value;
+    return { dm: `${g("day")}.${g("month")}`, hm: `${g("hour") === "24" ? "00" : g("hour")}:${g("minute")}` };
+  };
+  const a = fmt(new Date(ms)), n = fmt(new Date());
+  return a.dm === n.dm ? a.hm : `${a.dm} ${a.hm}`;
+}
 const mondayOf = (offset) => { const b = parseISO(nowTk().iso); return iso(addDays(b, -((b.getUTCDay() + 6) % 7) + 7 * offset)); };
 
 function minutesLeft(deadline) {
@@ -242,6 +257,9 @@ const post = (path, body, timeoutMs) => request("POST", path, body, false, timeo
 function hydrateDashboard(d) {
   if (!d) return;
   if (d.semesters && d.semesters.current) S.curSem = String(d.semesters.current);
+  for (const k of ["schedule", "tasks", "nb", "grades", "exams"]) {
+    if (d[k] && typeof d[k] === "object" && d.updated_at && !d[k].updated_at) d[k].updated_at = d.updated_at;
+  }
   cset("dashboard", d);
   if (d.schedule) cset(`schedule?week=0&m=${mondayOf(0)}`, d.schedule);
   if (d.tasks) cset("tasks", d.tasks);
@@ -367,7 +385,7 @@ function renderHome(d) {
   const nextToday = todayLessons.find((l) => toMin(l.start) > now.min);
   const nextFuture = !live && !nextToday ? lessons.find((l) => l.date > today) : null;
 
-  let nextHtml = `<div class="section-hd"><h2>${live ? "Идёт сейчас" : "Следующая пара"}</h2><button class="link-btn" data-a="tab" data-tab="schedule">Расписание →</button></div>`;
+  let nextHtml = `<div class="section-hd"><h2>${live ? "Идёт сейчас" : "Следующая пара"}</h2></div>`;
   const target = live || nextToday || nextFuture;
   if (target) {
     const isLive = Boolean(live);
@@ -1219,7 +1237,9 @@ if (typeof document !== "undefined") {
     ).join("");
   }
 
-  function renderTopbar(id) {
+  function renderTopbar(id, data) {
+    const upd = updatedLabel(data, pathFor(id));
+    const updHtml = upd ? `<div class="upd" title="Когда данные в последний раз обновились из HEMIS"><span>обновлено</span><b>${esc(upd)}</b></div>` : "";
     const semScreens = new Set(["study", "gpa", "nb", "grades", "exams", "tasks", "resources"]);
     if (id === "home") {
       const u = userProfile();
@@ -1228,6 +1248,7 @@ if (typeof document !== "undefined") {
         <div class="avatar">${u.photo ? `<img src="${esc(u.photo)}" alt="">` : esc(u.initial)}</div>
         <div class="greet-text">${greet}</div>
       </div>
+      ${updHtml}
       <button class="icon-btn" id="refreshBtn" data-a="refresh" aria-label="Обновить">${ico("refresh")}</button>`;
       return;
     }
@@ -1255,7 +1276,7 @@ if (typeof document !== "undefined") {
         : "";
     const refBtn = `<button class="icon-btn" id="refreshBtn" data-a="refresh" aria-label="Обновить">${ico("refresh")}</button>`;
 
-    topbarIn.innerHTML = `${backBtn}<div class="topbar-title"><h1>${esc(titles[id] || "Jarvis")}</h1></div>${semPill}${refBtn}`;
+    topbarIn.innerHTML = `${backBtn}<div class="topbar-title"><h1>${esc(titles[id] || "Jarvis")}</h1></div>${semPill}${updHtml}${refBtn}`;
   }
 
   function toast(text) {
@@ -1301,7 +1322,7 @@ if (typeof document !== "undefined") {
 
   function paint(id, data, opts = {}) {
     if (opts.token != null && opts.token !== reqId) return;
-    renderTopbar(id);
+    renderTopbar(id, data);
     renderDock();
     try { if (tg && tg.BackButton) S.sub ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) {}
     if (!data && id !== "home" && id !== "task_detail") {

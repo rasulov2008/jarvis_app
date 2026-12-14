@@ -1256,3 +1256,8 @@ main#view{padding-bottom:calc(var(--dock-h) + max(var(--bottom-inset, 0px), env(
 .stat-box span{white-space:nowrap}
 .menu-row .grow b,.menu-sub{white-space:normal}
 .sem-btn{white-space:nowrap}
+
+/* Подпись «обновлено» в верхней панели */
+.upd{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;flex-shrink:0;line-height:1.15;text-align:right}
+.upd span{font-size:10px;color:var(--muted);letter-spacing:.02em}
+.upd b{font-size:12.5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
