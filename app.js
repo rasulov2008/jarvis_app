@@ -46,6 +46,21 @@ function nowTk() {
   const g = (t) => Number(p.find((x) => x.type === t).value);
   return { iso: `${g("year")}-${pad(g("month"))}-${pad(g("day"))}`, min: (g("hour") % 24) * 60 + g("minute") };
 }
+// Подпись «обновлено» сверху справа: время, когда бот в последний раз реально получил данные от HEMIS
+// (updated_at с сервера); если сервер его не прислал — время последней загрузки этого экрана в приложении.
+function updatedLabel(data, path) {
+  let ms = null;
+  if (data && data.updated_at) { const t = Date.parse(data.updated_at); if (!Number.isNaN(t)) ms = t; }
+  if (ms == null && path) { const e = cget(path); if (e && e.t) ms = e.t; }
+  if (ms == null) return "";
+  const fmt = (d) => {
+    const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d);
+    const g = (t) => p.find((x) => x.type === t).value;
+    return { dm: `${g("day")}.${g("month")}`, hm: `${g("hour") === "24" ? "00" : g("hour")}:${g("minute")}` };
+  };
+  const a = fmt(new Date(ms)), n = fmt(new Date());
+  return a.dm === n.dm ? a.hm : `${a.dm} ${a.hm}`;
+}
 const mondayOf = (offset) => { const b = parseISO(nowTk().iso); return iso(addDays(b, -((b.getUTCDay() + 6) % 7) + 7 * offset)); };
 
 function minutesLeft(deadline) {
@@ -150,6 +165,12 @@ const DEFAULT_NOTIF_PREFS = {
   hemis_before_min: "10",
   hemis_poll_freq: "20m_540_2300",
   hemis_deadline_freq: "standard",
+  hemis_poll_paused: "0",
+  hemis_poll_schedule: "1",
+  hemis_poll_nb: "1",
+  hemis_poll_tasks: "1",
+  hemis_poll_grades: "1",
+  hemis_poll_exams: "1",
 };
 
 function getNotifPrefs(serverPrefs) {
@@ -242,6 +263,9 @@ const post = (path, body, timeoutMs) => request("POST", path, body, false, timeo
 function hydrateDashboard(d) {
   if (!d) return;
   if (d.semesters && d.semesters.current) S.curSem = String(d.semesters.current);
+  for (const k of ["schedule", "tasks", "nb", "grades", "exams"]) {
+    if (d[k] && typeof d[k] === "object" && d.updated_at && !d[k].updated_at) d[k].updated_at = d.updated_at;
+  }
   cset("dashboard", d);
   if (d.schedule) cset(`schedule?week=0&m=${mondayOf(0)}`, d.schedule);
   if (d.tasks) cset("tasks", d.tasks);
@@ -367,7 +391,7 @@ function renderHome(d) {
   const nextToday = todayLessons.find((l) => toMin(l.start) > now.min);
   const nextFuture = !live && !nextToday ? lessons.find((l) => l.date > today) : null;
 
-  let nextHtml = `<div class="section-hd"><h2>${live ? "Идёт сейчас" : "Следующая пара"}</h2><button class="link-btn" data-a="tab" data-tab="schedule">Расписание →</button></div>`;
+  let nextHtml = `<div class="section-hd"><h2>${live ? "Идёт сейчас" : "Следующая пара"}</h2></div>`;
   const target = live || nextToday || nextFuture;
   if (target) {
     const isLive = Boolean(live);
@@ -1102,6 +1126,13 @@ const BOT_TOGGLE_META = [
   ["bot_finance_on", "Вечерний итог дня", "Выполненные дела и напоминания на завтра"],
   ["bot_model_footer", "Подпись модели ИИ", "Указывать название модели под ответом"],
 ];
+const HEMIS_POLL_META = [
+  ["hemis_poll_schedule", "Расписание и пары", "Изменения пар, утренняя сводка, семинары, пуши до звонка"],
+  ["hemis_poll_nb", "Пропуски (НБ)", "Новые пропуски и предупреждения по лимиту 25%"],
+  ["hemis_poll_tasks", "Задания и дедлайны", "Новые работы и напоминания о сроках сдачи"],
+  ["hemis_poll_grades", "Оценки и баллы", "Текущие, промежуточные и итоговые баллы"],
+  ["hemis_poll_exams", "Экзамены и ведомости", "Новые даты сессии, переносы и напоминания"],
+];
 const HEMIS_TOGGLE_META = [
   ["morning_on", "Утренняя сводка пар", "Список пар, корпусов и аудиторий на сегодня"],
   ["lesson_alert_on", "Перед началом пары", "Пуш с аудиторией до звонка"],
@@ -1150,18 +1181,33 @@ function renderSettings(d) {
   }
 
   const warn = d && d.auth_failed ? `<div class="card between"><b style="color:var(--bad)">HEMIS не принял пароль</b><span class="tiny muted">Обновите в боте</span></div>` : "";
+  const paused = prefs.hemis_poll_paused === "1";
+  const activeBlocks = HEMIS_POLL_META.filter(([k]) => prefs[k] !== "0").length;
+  const allOff = activeBlocks === 0;
+  const pauseBanner = paused
+    ? `<div class="pause-banner"><span><b>Режим каникул активен</b> · фоновые запросы к HEMIS остановлены</span></div>`
+    : (allOff ? `<div class="pause-banner"><span><b>Все блоки выключены</b> · фоновые запросы к HEMIS не идут</span></div>` : "");
+  const dimCls = paused ? " paused-dim" : "";
   const last = d && d.last_ok_at ? `<p class="muted tiny" style="text-align:center;margin:8px 0 0">Синхронизация: ${esc(String(d.last_ok_at).replace("T", " ").slice(0, 16))}</p>` : "";
-  return branchTabs + warn
-    + `<div class="section-hd"><h2>Расписание опроса</h2></div>
-      <div class="card">
+  return branchTabs + warn + pauseBanner
+    + `<div class="section-hd"><h2>Режим каникул и блоки опроса</h2><span class="poll-pill-count">${paused ? "Пауза" : `${activeBlocks}/${HEMIS_POLL_META.length}`}</span></div>
+      <div class="card flush">
+        <button class="menu-row" data-a="prefswitch" data-key="hemis_poll_paused">
+          <span class="grow"><b>Режим каникул (пауза)</b><span class="menu-sub">Полностью отключить фоновые запросы к HEMIS</span></span>
+          <span class="switch ${paused ? "on" : ""}"></span>
+        </button>
+      </div>
+      <div class="card flush${dimCls}" style="margin-top:8px">${HEMIS_POLL_META.map(([key, label, sub]) => `<button class="menu-row" data-a="prefswitch" data-key="${esc(key)}" ${paused ? "disabled" : ""}><span class="grow"><b>${esc(label)}</b><span class="menu-sub">${esc(sub)}</span></span><span class="switch ${prefs[key] !== "0" ? "on" : ""}"></span></button>`).join("")}</div>
+      <div class="section-hd"><h2>Расписание опроса</h2></div>
+      <div class="card${dimCls}">
         ${renderFreqRow("Опрос HEMIS", "Частота проверки обновлений", "hemis_poll_freq", prefs.hemis_poll_freq, [["20m_540_2300", "20 мин"], ["15m", "15 мин"], ["30m", "30 мин"], ["1h", "1 ч"]])}
         ${renderTimeRow("Утренняя сводка пар", "Расписание на сегодня", "hemis_morning_time", prefs.hemis_morning_time, ["06:30", "07:00", "07:30", "08:00"])}
         ${renderTimeRow("Напоминание о семинарах", "Вечерняя проверка на завтра", "hemis_prep_time", prefs.hemis_prep_time, ["16:00", "18:00", "19:00", "20:00"])}
         ${renderFreqRow("Перед началом пары", "За сколько минут до звонка", "hemis_before_min", prefs.hemis_before_min, [["5", "5 мин"], ["10", "10 мин"], ["15", "15 мин"], ["30", "30 мин"]])}
         ${renderFreqRow("Напоминания о дедлайнах", "График предупреждений", "hemis_deadline_freq", prefs.hemis_deadline_freq, [["intensive", "7д/3д/1д/3ч"], ["standard", "3д/1д/12ч/1ч"], ["minimal", "24ч"]])}
       </div>
-      <div class="section-hd"><h2>Категории · Helper</h2></div>
-      <div class="card flush">${HEMIS_TOGGLE_META.map(([key, label, sub]) => `<button class="menu-row" data-a="setting" data-key="${esc(key)}"><span class="grow"><b>${esc(label)}</b><span class="menu-sub">${esc(sub)}</span></span><span class="switch ${isOn(key) ? "on" : ""}"></span></button>`).join("")}</div>` + last;
+      <div class="section-hd"><h2>Категории уведомлений</h2></div>
+      <div class="card flush${dimCls}">${HEMIS_TOGGLE_META.map(([key, label, sub]) => `<button class="menu-row" data-a="setting" data-key="${esc(key)}"><span class="grow"><b>${esc(label)}</b><span class="menu-sub">${esc(sub)}</span></span><span class="switch ${isOn(key) ? "on" : ""}"></span></button>`).join("")}</div>` + last;
 }
 
 const RENDER = {
@@ -1219,7 +1265,9 @@ if (typeof document !== "undefined") {
     ).join("");
   }
 
-  function renderTopbar(id) {
+  function renderTopbar(id, data) {
+    const upd = updatedLabel(data, pathFor(id));
+    const updHtml = upd ? `<div class="upd" title="Когда данные в последний раз обновились из HEMIS"><span>обновлено</span><b>${esc(upd)}</b></div>` : "";
     const semScreens = new Set(["study", "gpa", "nb", "grades", "exams", "tasks", "resources"]);
     if (id === "home") {
       const u = userProfile();
@@ -1228,6 +1276,7 @@ if (typeof document !== "undefined") {
         <div class="avatar">${u.photo ? `<img src="${esc(u.photo)}" alt="">` : esc(u.initial)}</div>
         <div class="greet-text">${greet}</div>
       </div>
+      ${updHtml}
       <button class="icon-btn" id="refreshBtn" data-a="refresh" aria-label="Обновить">${ico("refresh")}</button>`;
       return;
     }
@@ -1255,7 +1304,7 @@ if (typeof document !== "undefined") {
         : "";
     const refBtn = `<button class="icon-btn" id="refreshBtn" data-a="refresh" aria-label="Обновить">${ico("refresh")}</button>`;
 
-    topbarIn.innerHTML = `${backBtn}<div class="topbar-title"><h1>${esc(titles[id] || "Jarvis")}</h1></div>${semPill}${refBtn}`;
+    topbarIn.innerHTML = `${backBtn}<div class="topbar-title"><h1>${esc(titles[id] || "Jarvis")}</h1></div>${semPill}${updHtml}${refBtn}`;
   }
 
   function toast(text) {
@@ -1301,7 +1350,7 @@ if (typeof document !== "undefined") {
 
   function paint(id, data, opts = {}) {
     if (opts.token != null && opts.token !== reqId) return;
-    renderTopbar(id);
+    renderTopbar(id, data);
     renderDock();
     try { if (tg && tg.BackButton) S.sub ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) {}
     if (!data && id !== "home" && id !== "task_detail") {
@@ -1510,6 +1559,24 @@ if (typeof document !== "undefined") {
       saveNotifPref(key, val); repaint();
       try { await post("settings", { pref_key: key, pref_value: val }); toast("Сохранено ✅"); haptic("success"); }
       catch (e) { if (prev != null) saveNotifPref(key, prev); repaint(); toast((e && e.message) || "Ошибка сохранения"); haptic("error"); }
+    },
+    prefswitch: async (el) => {
+      const key = el.dataset.key;
+      if (!key) return;
+      const prev = getNotifPrefs()[key];
+      const next = prev === "1" ? "0" : "1";
+      saveNotifPref(key, next); repaint();
+      try {
+        await post("settings", { pref_key: key, pref_value: next });
+        if (key === "hemis_poll_paused") toast(next === "1" ? "Режим каникул включён ⏸" : "Опросы HEMIS возобновлены ▶️");
+        else toast("Сохранено ✅");
+        haptic("success");
+      } catch (e) {
+        if (prev != null) saveNotifPref(key, prev);
+        repaint();
+        toast((e && e.message) || "Не удалось сохранить");
+        haptic("error");
+      }
     },
     setting: async (el) => {
       const key = el.dataset.key, sw = el.querySelector(".switch"), on = !sw.classList.contains("on");
