@@ -1,7 +1,7 @@
 // Необязательно: адрес бота. Если приложение открыто кнопкой из бота, адрес приходит сам (?api=...).
 window.APP_CONFIG = {
-  API_URL: "https://assistant-bot-gqij.onrender.com/",
-  ALLOWED_API_HOSTS: ["https://assistant-bot-gqij.onrender.com/"],
+  API_URL: "https://assistant-bot-gqij.onrender.com",
+  ALLOWED_API_HOSTS: ["assistant-bot-gqij.onrender.com"],
 };
 
 window.resolveApiUrl = function (raw) {
