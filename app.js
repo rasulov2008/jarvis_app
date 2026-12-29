@@ -149,15 +149,13 @@ const S = {
   resKind: "all",
   notifBranch: "bot",
   subj: null,        // { id, name, credit, load, kind }
-  cloudFilter: "all",
-  linkKind: "all",
-  cloudQuery: "",
   open: new Set(),
 };
 
 // RAM-only state for Защищённая папка (NEVER persisted in localStorage / cset)
-const VAULT = { space: "main", token: null, configured: false, unlocked: false, items: [], q: "", loaded: false };
-const thumbUrls = new Map();
+const VAULT = { space: "main", token: null, configured: false, unlocked: false, items: [], q: "", loaded: false, expires: 0 };
+const VAULT_TTL = 7200; // секунд бездействия; каждый запрос к /api/vault/* продлевает
+const leftText = (ms) => { const m = Math.max(0, Math.ceil(ms / 60000)); return `${Math.floor(m / 60)} ч ${m % 60} м`; };
 const SKELETON = '<div class="skel" style="height:82px"></div><div class="skel" style="height:124px"></div><div class="skel" style="height:90px"></div>';
 
 const TTL = {
@@ -169,7 +167,6 @@ const TTL = {
   tasks: 30 * 60e3,
   resources: 3 * 3600e3,
   contract: 6 * 3600e3,
-  cloud: 60e3,
   settings: 0,
 };
 const LS = "jv3:";
@@ -221,7 +218,6 @@ function cget(key) {
 function cset(key, data) {
   const e = { t: Date.now(), data };
   mem.set(key, e);
-  if (key === "cloud") return;
   const write = () => localStorage.setItem(LS + key, JSON.stringify(e));
   try { write(); } catch (err) {
     try {
@@ -262,7 +258,7 @@ async function request(method, path, body, force, timeoutMs = 18000) {
   const p = (async () => {
     let res;
     try {
-      res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: ctrl.signal });
+      res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: ctrl.signal, ...(path.startsWith("vault/") ? { cache: "no-store" } : {}) });
     } catch (e) {
       throw { kind: "network" };
     } finally {
@@ -272,12 +268,13 @@ async function request(method, path, body, force, timeoutMs = 18000) {
       const j = await res.json().catch(() => ({}));
       throw { kind: res.status === 401 ? "unauthorized" : res.status === 404 ? "not_found" : (j.error || "http"), message: j.message, status: res.status };
     }
+    if (path.startsWith("vault/") && VAULT.token) VAULT.expires = Date.now() + VAULT_TTL * 1000;
     return res.json();
   })();
 
   if (dedupKey) {
     inflight.set(dedupKey, p);
-    p.finally(() => inflight.delete(dedupKey));
+    p.finally(() => inflight.delete(dedupKey)).catch(() => {}); // ошибку получает вызывающий
   }
   return p;
 }
@@ -316,7 +313,7 @@ function pathFor(id) {
     case "task_detail": return null;
     case "resources": return `resources${sq}`;
     case "subject_detail": return S.subj ? `resources?semester=${activeSemFor("study")}&subject=${S.subj.id}` : "resources";
-    case "cloud": return "cloud";
+    case "cloud": return null; // ленту ведёт cloud.js
     case "vault": return null;
     case "cabinet": return "contract";
     case "settings": return "settings";
@@ -1238,123 +1235,12 @@ function renderSettings(d) {
 
 
 // ---------------------------------------------------------------- Облако и Защищённая папка
-const CLOUD_FILTERS = [
-  ["all", "Все"],
-  ["media", "Медиа"],
-  ["links", "Ссылки"],
-  ["files", "Файлы"],
-  ["notes", "Заметки"],
-  ["important", "Важное"],
-];
-
 function cloudKindIcon(kind) {
   if (kind === "photo") return "image";
   if (kind === "video") return "video";
   if (kind === "link") return "link";
   if (kind === "file") return "file";
   return "clipboard";
-}
-
-function cloudItemDomain(item) {
-  if (item.kind === "link" && item.content) {
-    try { return new URL(item.content).hostname.replace(/^www\./, ""); } catch (e) {}
-  }
-  return item.file_name || item.summary || "";
-}
-
-const VIDEO_RE = /(youtube\.com\/(watch|shorts|live)|youtu\.be\/|tiktok\.com|instagram\.com\/(reel|tv)|vimeo\.com|rutube\.ru|vk(video)?\.(com|ru)\/(video|clip)|\.(mp4|webm|mov)(\?|$))/i;
-
-function renderCloud(data) {
-  const all = (data && Array.isArray(data.items)) ? data.items : [];
-  const f = S.cloudFilter || "all";
-  const q = (S.cloudQuery || "").trim().toLowerCase();
-
-  const filtered = all.filter((it) => {
-    if (f === "media" && it.kind !== "photo" && it.kind !== "video") return false;
-    if (f === "links" && it.kind !== "link" && it.category !== "links") return false;
-    if (f === "links" && S.linkKind !== "all" && VIDEO_RE.test(it.content || "") !== (S.linkKind === "video")) return false;
-    if (f === "files" && it.kind !== "file" && it.category !== "files") return false;
-    if (f === "notes" && it.kind !== "text" && it.category !== "notes") return false;
-    if (f === "important" && !it.pinned && it.category !== "important") return false;
-    if (q) {
-      const hay = `${it.title || ""} ${it.summary || ""} ${it.content || ""} ${it.file_name || ""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-
-  const mediaItems = filtered.filter((it) => it.kind === "photo" || it.kind === "video");
-  const listItems = filtered.filter((it) => it.kind !== "photo" && it.kind !== "video");
-
-  const searchHtml = `<div class="cloud-bar">
-    <div class="cloud-search">
-      ${ico("search")}
-      <input id="cloudSearchInput" type="search" value="${esc(S.cloudQuery || "")}" placeholder="Поиск по Облаку…" autocomplete="off">
-      ${S.cloudQuery ? '<button class="cloud-clear" data-a="cloudclear" aria-label="Очистить">×</button>' : ""}
-    </div>
-  </div>`;
-
-  const pillsHtml = `<div class="cloud-pills">${CLOUD_FILTERS.map(([k, lbl]) =>
-    `<button class="cloud-pill ${f === k ? "on" : ""}" data-a="cloudfilter" data-k="${k}">${lbl}</button>`
-  ).join("")}</div>`;
-
-  const subHtml = f === "links" ? `<div class="seg">${[["all", "Все"], ["video", "Видео"], ["other", "Остальные"]].map(([k, l]) => `<button class="${S.linkKind === k ? "on" : ""}" data-a="linkkind" data-k="${k}">${l}</button>`).join("")}</div>` : "";
-  const metaHtml = `<div class="cloud-meta-row">
-    <span>${filtered.length} ${plural(filtered.length, "запись", "записи", "записей")}</span>
-    <button class="cloud-mini-btn" data-a="cloudbackup">${ico("cloud")}<span>Бэкап на Диск</span></button>
-  </div>`;
-
-  let bodyHtml = "";
-  if (!filtered.length) {
-    bodyHtml = emptyBox(
-      "cloud",
-      all.length ? "Ничего не найдено" : "Облако пока пусто",
-      all.length ? "Попробуй другой фильтр или запрос." : "Пересылай сообщения, кидай ссылки, фото, файлы или пиши «+ заметка» боту."
-    );
-  } else {
-    if (mediaItems.length) {
-      bodyHtml += `<div class="cloud-grid">${mediaItems.map((it) => {
-        const cachedUrl = thumbUrls.get(it.id);
-        const mediaEl = cachedUrl
-          ? `<img src="${esc(cachedUrl)}" alt="" loading="lazy">`
-          : `<div class="cloud-tile-ph" ${it.has_thumb ? `data-thumb-id="${it.id}"` : ""}>${ico(cloudKindIcon(it.kind))}</div>`;
-        const badges = `${it.pinned ? `<span class="cloud-dot">${ico("pin")}</span>` : ""}${it.backed_up ? `<span class="cloud-dot">${ico("cloud")}</span>` : ""}${it.kind === "video" ? '<span class="cloud-dot">▶</span>' : ""}`;
-        return `<button class="cloud-tile" data-a="cloudopen" data-id="${it.id}">
-          ${mediaEl}
-          ${badges ? `<div class="cloud-tile-badges">${badges}</div>` : ""}
-          <div class="cloud-tile-cap">${esc(it.title || (it.kind === "video" ? "Видео" : "Фото"))}</div>
-        </button>`;
-      }).join("")}</div>`;
-    }
-    if (listItems.length) {
-      bodyHtml += `<div class="cloud-list">${listItems.map((it) => {
-        const sub = cloudItemDomain(it);
-        const dateStr = it.created_at ? dm(it.created_at.slice(0, 10)) : "";
-        return `<button class="cloud-item" data-a="cloudopen" data-id="${it.id}">
-          <div class="cloud-item-ico">${ico(cloudKindIcon(it.kind))}</div>
-          <div class="cloud-item-body">
-            <div class="cloud-item-title">${it.pinned ? ico("pin") : ""}${esc(it.title || "Запись")}</div>
-            ${sub ? `<div class="cloud-item-sub">${esc(sub)}</div>` : ""}
-          </div>
-          <div class="cloud-item-meta">
-            <span>${esc(dateStr)}</span>
-            ${it.backed_up ? ico("cloud") : ""}
-          </div>
-        </button>`;
-      }).join("")}</div>`;
-    }
-  }
-
-  const vaultRow = `<button class="vault-entry" data-a="openvault">
-    <div class="vault-entry-ico">${ico("lock")}</div>
-    <div class="vault-entry-body">
-      <b>Защищённая папка</b>
-      <small>Открывается только мастер-ключом</small>
-    </div>
-    ${ico("right")}
-  </button>`;
-
-  return vaultRow + searchHtml + pillsHtml + subHtml + metaHtml + bodyHtml;
 }
 
 function renderVault() {
@@ -1390,7 +1276,7 @@ function renderVault() {
 
   const toolbar = `<div class="vault-toolbar">
     <button class="cloud-mini-btn" data-a="vaultaddsheet">${ico("plus")}<span>Запись</span></button>
-    <button class="cloud-mini-btn" data-a="vaultbackup" ${VAULT.space === "secret" ? "hidden" : ""}>${ico("cloud")}<span>Бэкап</span></button>
+    <button class="cloud-mini-btn" data-a="vaultbackup" ${VAULT.space === "secret" ? "hidden" : ""}>${ico("cloud")}<span>На Диск</span></button>
     <button class="cloud-mini-btn" data-a="vaultpasswdsheet">${ico("key")}<span>Ключ</span></button>
     <button class="cloud-mini-btn" data-a="vaultlock">${ico("lock")}<span>Закрыть</span></button>
   </div>`;
@@ -1430,7 +1316,7 @@ const RENDER = {
   home: renderHome,
   schedule: renderSchedule,
   study: renderStudy,
-  cloud: renderCloud,
+  cloud: () => "",
   vault: renderVault,
   cabinet: renderCabinet,
   gpa: renderGpa,
@@ -1484,7 +1370,7 @@ if (typeof document !== "undefined") {
 
   function renderTopbar(id, data) {
     const upd = (id === "cloud" || id === "vault") ? "" : updatedLabel(data, pathFor(id));
-    const updHtml = upd ? `<div class="upd" title="Когда данные в последний раз обновились из HEMIS"><span>обновлено</span><b>${esc(upd)}</b></div>` : "";
+    let updHtml = upd ? `<div class="upd" title="Когда данные в последний раз обновились из HEMIS"><span>обновлено</span><b>${esc(upd)}</b></div>` : "";
     const semScreens = new Set(["study", "gpa", "nb", "grades", "exams", "tasks", "resources"]);
     if (id === "home") {
       const u = userProfile();
@@ -1521,6 +1407,10 @@ if (typeof document !== "undefined") {
       : id === "schedule"
         ? `<span class="sem-btn" style="pointer-events:none">${semNo(S.curSem)} семестр</span>`
         : "";
+    if (id === "vault" && VAULT.unlocked) {
+      updHtml = `<div class="vault-badge"><span>Открыто ещё</span><b id="vaultLeft">${leftText(VAULT.expires - Date.now())}</b></div>
+        <button class="icon-btn" data-a="vaultlock" aria-label="Заблокировать сейчас" title="Заблокировать сейчас">${ico("lock")}</button>`;
+    }
     const refBtn = `<button class="icon-btn" id="refreshBtn" data-a="refresh" aria-label="Обновить">${ico("refresh")}</button>`;
 
     topbarIn.innerHTML = `${backBtn}<div class="topbar-title"><h1>${esc(titles[id] || "Jarvis")}</h1></div>${semPill}${updHtml}${refBtn}`;
@@ -1572,7 +1462,7 @@ if (typeof document !== "undefined") {
     renderTopbar(id, data);
     renderDock();
     try { if (tg && tg.BackButton) S.sub ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) {}
-    if (!data && id !== "home" && id !== "task_detail" && id !== "vault") {
+    if (!data && id !== "home" && id !== "task_detail" && id !== "vault" && id !== "cloud") {
       show(SKELETON, opts.anim);
       return;
     }
@@ -1581,28 +1471,8 @@ if (typeof document !== "undefined") {
       show(errorView({ message: `Экран «${id}» недоступен` }), opts.anim);
       return;
     }
-    show(fn(data), opts.anim);
-    if (id === "cloud") loadCloudThumbs();
-  }
-
-  function loadCloudThumbs() {
-    if (DEMO || !API || !tg || !tg.initData) return;
-    view.querySelectorAll("[data-thumb-id]").forEach((ph) => {
-      const id = Number(ph.dataset.thumbId);
-      if (!id || thumbUrls.has(id)) return;
-      fetch(`${API}/api/cloud/thumb/${id}`, { headers: { "X-Telegram-Init-Data": tg.initData } })
-        .then((r) => (r.ok ? r.blob() : null))
-        .then((blob) => {
-          if (!blob) return;
-          const url = URL.createObjectURL(blob);
-          thumbUrls.set(id, url);
-          const img = document.createElement("img");
-          img.src = url;
-          img.alt = "";
-          if (ph.parentNode) ph.replaceWith(img);
-        })
-        .catch(() => {});
-    });
+    show(id === "cloud" ? cloud.render() : fn(data), opts.anim);
+    if (id === "cloud") cloud.mount();
   }
 
   function handleVaultError(err, fallbackMsg) {
@@ -1623,7 +1493,7 @@ if (typeof document !== "undefined") {
   }
 
   let viewUrl = "";
-  function lockVaultSilent() {
+  function lockVaultSilent(all) {
     if (!VAULT.token && !VAULT.unlocked) return;
     const tok = VAULT.token;
     closeSheet();
@@ -1634,8 +1504,9 @@ if (typeof document !== "undefined") {
     VAULT.unlocked = false;
     VAULT.items = [];
     VAULT.q = "";
+    VAULT.expires = 0;
     if (!DEMO && API && tg && tg.initData && tok) {
-      fetch(`${API}/api/vault/lock`, {
+      fetch(`${API}/api/vault/lock${all === true ? "?all=1" : ""}`, {
         method: "POST",
         keepalive: true,
         headers: { "X-Telegram-Init-Data": tg.initData, "X-Vault-Token": tok, "X-Vault-Space": VAULT.space },
@@ -1655,6 +1526,8 @@ if (typeof document !== "undefined") {
       const st = await api("vault/status", true);
       VAULT.configured = Boolean(st && st.configured);
       VAULT.unlocked = Boolean(st && st.unlocked && VAULT.token);
+      if (VAULT.unlocked) VAULT.expires = Date.now() + (st.expires_in_sec || VAULT_TTL) * 1000;
+      else VAULT.token = null;
       VAULT.loaded = true;
       if (VAULT.unlocked) {
         await loadVaultItems();
@@ -1668,22 +1541,6 @@ if (typeof document !== "undefined") {
     } finally {
       setBusy(false);
     }
-  }
-
-  function openCloudSheet(item) {
-    const isLink = item.kind === "link" && item.content;
-    sheet.innerHTML = `<div class="sheet-handle"></div>
-      <div class="sheet-title">${esc(item.title || "Запись")}</div>
-      <div style="font-size:12px;color:var(--muted)">${esc((item.created_at || "").slice(0, 16).replace("T", " "))}${item.backed_up ? " · на Диске" : ""}</div>
-      ${item.content ? `<div class="sheet-body-text">${esc(item.content)}</div>` : item.file_name ? `<div class="sheet-body-text">📎 ${esc(item.file_name)}</div>` : ""}
-      <div class="sheet-actions">
-        <button class="sheet-act-btn primary" data-a="cloudact" data-act="send" data-id="${item.id}">${ico("send")}<span>В чат</span></button>
-        ${isLink ? `<button class="sheet-act-btn" data-a="openlink" data-url="${esc(item.content)}">${ico("link")}<span>Открыть</span></button>` : item.has_file ? `<button class="sheet-act-btn" data-a="cloudact" data-act="backup_item" data-id="${item.id}" ${item.backed_up ? "disabled" : ""}>${ico("cloud")}<span>${item.backed_up ? "На Диске" : "На Диск"}</span></button>` : `<button class="sheet-act-btn" data-a="copy" data-text="${esc(item.content || item.title)}">${ico("copy")}<span>Копировать</span></button>`}
-        <button class="sheet-act-btn" data-a="cloudact" data-act="${item.pinned ? "unpin" : "pin"}" data-id="${item.id}">${ico("pin")}<span>${item.pinned ? "Открепить" : "Закрепить"}</span></button>
-        <button class="sheet-act-btn" data-a="cloudact" data-act="protect" data-id="${item.id}">${ico("lock")}<span>В защищённую</span></button>
-        <button class="sheet-act-btn danger" style="grid-column:1/-1" data-a="cloudact" data-act="delete" data-id="${item.id}">${ico("trash")}<span>Удалить</span></button>
-      </div>`;
-    sheetBg.hidden = false;
   }
 
   function openVaultItemSheet(item) {
@@ -1737,6 +1594,7 @@ if (typeof document !== "undefined") {
     const { force = false, anim = true } = opts;
     const my = ++reqId, id = activeScreen();
     const path = pathFor(id);
+    if (id === "cloud") { paint(id, null, { anim, token: my }); setBusy(true); await cloud.refresh(); if (my === reqId) setBusy(false); return; }
     if (!path) { paint(id, null, { anim, token: my }); setBusy(false); return; }
 
     const cached = cget(path);
@@ -1781,7 +1639,6 @@ if (typeof document !== "undefined") {
   const go = (sub) => { stack.push({ sub: S.sub, y: window.scrollY, subj: S.subj, task: S.taskItem }); S.sub = sub; S.open.clear(); window.scrollTo(0, 0); };
   const goBack = () => {
     if (!sheetBg.hidden) { closeSheet(); return; }
-    if (S.sub === "vault") lockVaultSilent();
     const p = stack.pop() || { sub: null, y: 0 };
     S.sub = p.sub; S.subj = p.subj || S.subj; S.taskItem = p.task; S.open.clear();
     load({ anim: true });
@@ -1834,7 +1691,7 @@ if (typeof document !== "undefined") {
   }
 
   const actions = {
-    tab: (el) => { const t = el.dataset.tab; if (S.sub === "vault") lockVaultSilent(); if (S.tab !== t || S.sub) { S.tab = t; S.sub = null; stack.length = 0; S.open.clear(); window.scrollTo(0, 0); load(); } },
+    tab: (el) => { const t = el.dataset.tab; if (S.tab !== t || S.sub) { S.tab = t; S.sub = null; stack.length = 0; S.open.clear(); window.scrollTo(0, 0); load(); } },
     open: (el) => { go(el.dataset.sub); load(); },
     opensubj: (el) => {
       S.subj = { id: el.dataset.id, name: el.dataset.name, credit: Number(el.dataset.credit || 0), load: Number(el.dataset.load || 0), kind: el.dataset.kind || "" };
@@ -1928,54 +1785,14 @@ if (typeof document !== "undefined") {
       }
     },
 
-    cloudfilter: (el) => { S.cloudFilter = el.dataset.k || "all"; repaint(); },
-    cloudclear: () => { S.cloudQuery = ""; repaint(); },
-    cloudopen: (el) => {
-      const id = Number(el.dataset.id);
-      const cached = cget("cloud");
-      const item = cached && cached.data && (cached.data.items || []).find((x) => x.id === id);
-      if (item) openCloudSheet(item);
-    },
     openlink: (el) => {
       const u = el.dataset.url;
       if (!u) return;
       if (tg && tg.openLink) tg.openLink(u); else window.open(u, "_blank", "noopener");
     },
-    cloudact: async (el) => {
-      const act = el.dataset.act, id = Number(el.dataset.id);
-      if (act === "delete" && !confirmTap(el)) return;
-      el.disabled = true;
-      try {
-        const res = await post("cloud/action", { action: act, id }, 45000);
-        if ((act === "delete" || act === "protect") && thumbUrls.has(id)) { URL.revokeObjectURL(thumbUrls.get(id)); thumbUrls.delete(id); }
-        closeSheet();
-        if (act === "send") toast("Отправлено в чат ✅");
-        else if (act === "backup_item") toast("Загружено в Jarvis Cloud ☁️");
-        else if (act === "protect") toast(res.manifest_ok === false ? "Перенесено. Проверь cloud_manifest.json на Диске" : res.original_left ? "Перенесено. Оригинал в чате удали вручную" : "Перенесено в Защищённую папку 🔒");
-        else if (act === "delete") toast("Удалено");
-        else toast("Готово");
-        haptic("success");
-        if (act !== "send") load({ force: true, anim: false });
-      } catch (err) {
-        el.disabled = false;
-        handleVaultError(err, "Ошибка");
-      }
-    },
-    cloudbackup: async (el) => {
-      el.disabled = true;
-      toast("Бэкап Облака на Диск…");
-      try {
-        const res = await post("cloud/backup", {}, 90000);
-        toast(`Jarvis Cloud: ${res.items_total || 0} зап., +${res.files_uploaded || 0} ф. ☁️`);
-        haptic("success");
-        load({ force: true, anim: false });
-      } catch (err) {
-        handleVaultError(err, "Не удалось сделать бэкап");
-      } finally { el.disabled = false; }
-    },
     openvault: () => {
       go("vault");
-      VAULT.loaded = false;
+      if (!VAULT.unlocked) VAULT.loaded = false;
       paint("vault", null, { anim: true });
       refreshVaultStatus();
     },
@@ -1992,6 +1809,7 @@ if (typeof document !== "undefined") {
         VAULT.unlocked = true;
         VAULT.loaded = true;
         VAULT.items = [];
+        VAULT.expires = Date.now() + VAULT_TTL * 1000;
         toast("Защищённая папка создана 🔒");
         haptic("success");
         paint("vault", null, { anim: true });
@@ -2009,10 +1827,10 @@ if (typeof document !== "undefined") {
         const res = await post("vault/unlock", { password: pw }, 30000);
         VAULT.token = res.token;
         VAULT.unlocked = true;
-        if (activeScreen() !== "vault" || document.hidden) { lockVaultSilent(); return; }
+        VAULT.expires = Date.now() + VAULT_TTL * 1000;
         await loadVaultItems();
         haptic("success");
-        paint("vault", null, { anim: true });
+        if (activeScreen() === "vault") paint("vault", null, { anim: true });
       } catch (err) {
         el.disabled = false;
         toast((err && err.message) || "Неверный мастер-ключ");
@@ -2020,7 +1838,7 @@ if (typeof document !== "undefined") {
       }
     },
     vaultlock: () => {
-      lockVaultSilent();
+      lockVaultSilent(true);
       toast("Защищённая папка закрыта 🔒");
       paint("vault", null, { anim: true });
     },
@@ -2049,7 +1867,6 @@ if (typeof document !== "undefined") {
         handleVaultError(err, "Не удалось сохранить");
       }
     },
-    linkkind: (el) => { S.linkKind = el.dataset.k; repaint(); },
     vaultspace: (el) => {
       if (VAULT.space === el.dataset.k) return;
       lockVaultSilent();
@@ -2101,15 +1918,16 @@ if (typeof document !== "undefined") {
     },
     vaultbackup: async (el) => {
       el.disabled = true;
-      toast("Шифрую и выгружаю в Jarvis Protected…");
       try {
-        const res = await post("vault/backup", {}, 90000);
-        toast(`Jarvis Protected: ${res.items_total || 0} зап., +${res.files_uploaded || 0} .enc${res.files_skipped ? `, не выгружено: ${res.files_skipped}` : ""}`);
+        await post("vault/backup", {}, 60000);
+        toast("Шифрую и выгружаю в Jarvis Protected…");
         haptic("success");
-        await loadVaultItems();
-        paint("vault", null, { anim: false });
+        setTimeout(async () => {
+          if (!VAULT.unlocked) return;
+          try { await loadVaultItems(); if (activeScreen() === "vault") paint("vault", null, { anim: false }); } catch (e) {}
+        }, 4000);
       } catch (err) {
-        handleVaultError(err, "Не удалось сделать бэкап");
+        handleVaultError(err, "Не удалось выгрузить на Диск");
       } finally { el.disabled = false; }
     },
     vaultpasswdsheet: () => {
@@ -2128,6 +1946,7 @@ if (typeof document !== "undefined") {
       try {
         const res = await post("vault/passwd", { old_password, new_password }, 30000);
         VAULT.token = res.token;
+        VAULT.expires = Date.now() + VAULT_TTL * 1000;
         closeSheet();
         toast("Мастер-ключ обновлён 🔑");
         haptic("success");
@@ -2150,6 +1969,13 @@ if (typeof document !== "undefined") {
       } catch (err) { sw.classList.toggle("on", !on); toast("Не удалось сохранить"); }
     },
   };
+
+  const cloud = window.JarvisCloud.create({
+    $, view, sheet, sheetBg, api, post, apiBase: API, initData: tg && tg.initData, demo: DEMO, esc, ico, toast, haptic,
+    repaint: () => repaint(), plural, sizeKb, isActive: () => activeScreen() === "cloud", closeSheet, confirmTap,
+    handleError: handleVaultError,
+  });
+  Object.assign(actions, cloud.actions);
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter" || !ev.target) return;
@@ -2183,14 +2009,7 @@ if (typeof document !== "undefined") {
   let searchDebounce = null;
   document.addEventListener("input", (ev) => {
     if (ev.target && ev.target.id === "cloudSearchInput") {
-      S.cloudQuery = ev.target.value;
-      clearTimeout(searchDebounce);
-      searchDebounce = setTimeout(() => {
-        const pos = ev.target.selectionStart;
-        repaint();
-        const inp = $("cloudSearchInput");
-        if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (e) {} }
-      }, 140);
+      cloud.onSearch(ev.target);
     } else if (ev.target && ev.target.id === "vaultSearchInput") {
       VAULT.q = ev.target.value;
       clearTimeout(searchDebounce);
@@ -2254,34 +2073,32 @@ if (typeof document !== "undefined") {
   if (tg) {
     try { tg.BackButton && tg.BackButton.onClick(goBack); } catch (e) {}
   }
-  let idleTimer = 0;
   const lockAndRepaint = () => {
-    if (!VAULT.unlocked && !VAULT.token) return;
     lockVaultSilent();
     if (activeScreen() === "vault") paint("vault", null, { anim: false });
   };
-  const armIdle = () => { clearTimeout(idleTimer); idleTimer = setTimeout(lockAndRepaint, 5 * 60e3); };
-  ["click", "input", "touchstart"].forEach((e) => document.addEventListener(e, armIdle, { passive: true }));
-  try { tg && tg.onEvent("deactivated", lockAndRepaint); } catch (e) {}
+  // Сессия живёт 2 часа бездействия; таймер сверяется по часам — свёрнутое приложение тормозит setInterval.
+  const checkVault = () => {
+    if (!VAULT.token) return;
+    const left = VAULT.expires - Date.now(), el = $("vaultLeft");
+    if (left <= 0) lockAndRepaint();
+    else if (el) el.textContent = leftText(left);
+  };
+  setInterval(checkVault, 15000);
 
   load();
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      if (VAULT.unlocked || VAULT.token) {
-        lockVaultSilent();
-        if (activeScreen() === "vault") paint("vault", null, { anim: false });
-      }
-    } else if (activeScreen() !== "vault") {
-      load({ anim: false });
-    }
+    if (document.hidden) return;
+    checkVault();
+    if (activeScreen() !== "vault") load({ anim: false });
   });
 }
 
 // ---------------------------------------------------------------- Demo API (for instant preview without Telegram)
 const demoCloudItems = [
-  { id: 101, kind: "photo", category: "study", title: "Доска по эконометрике", summary: "", content: "", has_file: true, has_thumb: false, file_name: "", mime_type: "image/jpeg", backed_up: true, pinned: true, created_at: "2026-12-26T10:15:00" },
-  { id: 102, kind: "link", category: "links", title: "Telegram Mini Apps Docs", summary: "", content: "https://core.telegram.org/bots/webapps", has_file: false, has_thumb: false, file_name: "", mime_type: "", backed_up: false, pinned: false, created_at: "2026-12-25T18:40:00" },
-  { id: 103, kind: "text", category: "notes", title: "Список книг на каникулы", summary: "", content: "1. Думай медленно… решай быстро\n2. Чёрный лебедь", has_file: false, has_thumb: false, file_name: "", mime_type: "", backed_up: false, pinned: false, created_at: "2026-12-24T14:20:00" },
+  { id: 101, uuid: "demo-101", sync_status: "synced", tags: [], kind: "photo", category: "study", title: "Доска по эконометрике", summary: "", content: "", has_file: true, has_thumb: false, file_name: "", mime_type: "image/jpeg", backed_up: true, pinned: true, created_at: "2026-12-26T10:15:00" },
+  { id: 102, uuid: "demo-102", sync_status: "synced", tags: [], kind: "link", category: "links", title: "Telegram Mini Apps Docs", summary: "", content: "https://core.telegram.org/bots/webapps", has_file: false, has_thumb: false, file_name: "", mime_type: "", backed_up: false, pinned: false, created_at: "2026-12-25T18:40:00" },
+  { id: 103, uuid: "demo-103", sync_status: "synced", tags: [], kind: "text", category: "notes", title: "Список книг на каникулы", summary: "", content: "1. Думай медленно… решай быстро\n2. Чёрный лебедь", has_file: false, has_thumb: false, file_name: "", mime_type: "", backed_up: false, pinned: false, created_at: "2026-12-24T14:20:00" },
 ];
 const demoVaultState = { configured: true, password: "demo-password", items: [
   { id: 201, kind: "text", title: "Резервные коды", content: "ABCD-1234-EFGH-5678", file_name: "", has_file: false, backed_up: true, pinned: true, created_at: "2026-12-20T09:00:00" },
@@ -2341,12 +2158,11 @@ function demoApi(path, method, body) {
 
   if (method === "POST") {
     if (kind === "cloud/action" && body) {
-      const idx = demoCloudItems.findIndex((x) => x.id === Number(body.id));
+      const idx = demoCloudItems.findIndex((x) => x.uuid === body.uuid);
       if (idx >= 0) {
         if (body.action === "delete") demoCloudItems.splice(idx, 1);
         if (body.action === "pin") demoCloudItems[idx].pinned = true;
         if (body.action === "unpin") demoCloudItems[idx].pinned = false;
-        if (body.action === "backup_item") demoCloudItems[idx].backed_up = true;
         if (body.action === "protect") {
           const [mv] = demoCloudItems.splice(idx, 1);
           demoVaultState.items.unshift({ ...mv, backed_up: false });
@@ -2354,7 +2170,8 @@ function demoApi(path, method, body) {
       }
       return wait({ ok: true });
     }
-    if (kind === "cloud/backup") return wait({ ok: true, folder: "Jarvis Cloud", items_total: demoCloudItems.length, files_uploaded: 1, files_skipped: 0 });
+    if (kind === "cloud/sync") return wait({ ok: true, queued: 0 });
+    if (kind === "cloud/restore-drive") return wait({ ok: true, cloud: 0, vault: 0, vault_pending: [], warnings: [] });
     if (kind === "vault/setup") { demoVaultState.configured = true; demoVaultState.password = body.password; return wait({ ok: true, token: "demo-tok" }); }
     if (kind === "vault/unlock") {
       if (body.password !== demoVaultState.password) return Promise.reject({ kind: "vault_auth", message: "Неверный мастер-ключ (демо: demo-password)" });
@@ -2395,7 +2212,8 @@ function demoApi(path, method, body) {
     if (q.get("subject")) return wait({ semesters: sems, semester: sem, subject_id: q.get("subject"), resources: [{ id: "1", title: "Тема 1. Введение и основные понятия", comment: "Конспект лекции и презентация.", kind: "Лекция", languages: ["Русский"], teacher: "SAVINOVA G. A.", items: [{ type: "Презентация", url: "", files: [{ name: "lecture_01.pptx", size: 1850000, ext: "pptx" }, { name: "summary_01.pdf", size: 420000, ext: "pdf" }] }], files_count: 2 }] });
     return wait({ semesters: sems, semester: sem, subjects: [{ id: "149", name: "Философия", credit: 4, resources: 12 }, { id: "151", name: "Statistika", credit: 6, resources: 18 }] });
   }
-  if (kind === "cloud") return wait({ items: demoCloudItems, vault_configured: demoVaultState.configured });
+  if (kind === "cloud") return wait({ items: demoCloudItems.filter((x) => !x.pinned), pinned: demoCloudItems.filter((x) => x.pinned), next_cursor: null, total: demoCloudItems.length, trash: 0, pending: 0, errors: 0 });
+  if (kind === "cloud/timeline") return wait({ months: [{ month: "2026-12", count: demoCloudItems.length }] });
   if (kind === "vault/status") return wait({ configured: demoVaultState.configured, unlocked: Boolean(VAULT.token) });
   if (kind === "vault/items") return wait({ items: demoVaultState.items });
   if (kind === "settings") {
@@ -2406,5 +2224,5 @@ function demoApi(path, method, body) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { renderHome, renderSchedule, renderStudy, renderSubjectDetail, renderGpa, renderNb, renderGrades, renderExams, renderTasks, renderTaskDetail, renderResources, RENDER, TABS, renderCloud, renderVault, VAULT, renderCabinet, renderSettings, demoApi, S, esc, pathFor };
+  module.exports = { renderHome, renderSchedule, renderStudy, renderSubjectDetail, renderGpa, renderNb, renderGrades, renderExams, renderTasks, renderTaskDetail, renderResources, RENDER, TABS, renderVault, VAULT, renderCabinet, renderSettings, demoApi, S, esc, pathFor };
 }

@@ -1620,3 +1620,41 @@ main#view{padding-bottom:calc(var(--dock-h) + max(var(--bottom-inset, 0px), env(
 .cloud-item-title svg { width: 13px; height: 13px; margin-right: 5px; vertical-align: -1px; color: var(--blue); }
 .cloud-item-meta svg, .cloud-dot svg { width: 13px; height: 13px; vertical-align: -2px; }
 .vault-lock-card { padding-top: 28px; padding-bottom: 20px; }
+
+/* ===== Облако v2: лента по датам, фиксированная высота карточек (без скачков) ===== */
+.c-day { margin-bottom: 4px; }
+.c-date { position: sticky; top: calc(var(--topbar-h, 56px) + 2px); z-index: 20; display: flex; justify-content: center; padding: 6px 0; pointer-events: none; }
+.c-date button { pointer-events: auto; font: inherit; font-size: 12px; font-weight: 600; color: var(--text); background: var(--card); border: 1px solid var(--border-strong); border-radius: 999px; padding: 4px 12px; }
+.c-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.c-tile { position: relative; display: block; padding: 0; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); }
+.c-tile .c-thumb { position: absolute; inset: 0; display: grid; place-items: center; }
+.c-thumb { overflow: hidden; background: var(--skel); color: var(--muted); }
+.c-thumb svg { width: 22px; height: 22px; }
+.c-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.c-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 6px; font-size: 11px; color: #fff; background: rgba(0, 0, 0, .62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.c-badges { position: absolute; top: 5px; right: 6px; display: flex; gap: 4px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; }
+.c-badges svg { width: 13px; height: 13px; }
+.c-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.c-row { display: flex; align-items: center; gap: 11px; height: 68px; flex: none; padding: 0 12px 0 10px; text-align: left; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 14px; }
+.c-row .c-thumb { width: 48px; height: 48px; flex: none; border-radius: 10px; display: grid; place-items: center; }
+.c-body { flex: 1; min-width: 0; }
+.c-body b, .c-body small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.c-body b { font-size: 14px; font-weight: 600; }
+.c-body small { font-size: 12px; color: var(--muted); }
+.sync-err, .sync-wait { display: inline-grid; place-items: center; min-width: 17px; height: 17px; border-radius: 999px; font-style: normal; font-size: 11px; font-weight: 700; flex: none; }
+.sync-err { background: #e5484d; color: #fff; }
+.sync-wait { background: var(--border-strong); color: var(--muted); }
+.c-pinned-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 2px; font: inherit; font-size: 13px; font-weight: 600; color: var(--muted); background: none; border: 0; }
+.c-pinned-head svg { width: 14px; height: 14px; }
+.c-pinned-head span { margin-left: auto; }
+.c-chip { font: inherit; font-size: 12px; color: var(--blue); background: var(--blue-bg); border: 1px solid var(--blue-bd); border-radius: 999px; padding: 5px 11px; margin: 0 6px 6px 0; }
+.c-offer { margin-bottom: 12px; padding: 14px; }
+.c-offer p { margin: 4px 0 10px; font-size: 13px; color: var(--muted); }
+.c-note { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; overflow-wrap: anywhere; }
+.c-tag { display: inline-block; font-size: 12px; color: var(--blue); margin: 0 8px 8px 0; }
+.c-months { display: flex; flex-direction: column; gap: 6px; max-height: 55vh; overflow-y: auto; }
+.c-months button { display: flex; justify-content: space-between; padding: 12px 14px; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+.c-months span { color: var(--muted); }
+.vault-badge { display: flex; flex-direction: column; align-items: flex-end; font-size: 10.5px; line-height: 1.2; color: var(--muted); white-space: nowrap; }
+.vault-badge b { font-size: 12px; color: var(--text); }
+.topbar-in:has(.vault-badge) .topbar-title h1 { font-size: 16px; line-height: 1.15; white-space: normal; }
