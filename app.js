@@ -1094,7 +1094,6 @@ function renderResources(d) {
 function renderCabinet(c) {
   const pct = c && c.paid_pct != null ? Math.min(100, c.paid_pct) : null;
   const rem = c && c.remaining != null ? c.remaining : null;
-  const monthlyRec = rem && rem > 0 ? Math.round(rem / 7) : 0;
   const info = c ? [["Специальность", c.speciality], ["Курс", c.course], ["Форма", c.form], ["Учебный год", c.year], ["GPA", c.gpa]].filter(([, v]) => v != null && v !== "") : [];
   const isLight = typeof document !== "undefined" && document.documentElement.dataset.theme === "light";
 
@@ -1106,7 +1105,6 @@ function renderCabinet(c) {
     <div class="prog-bar ok" style="height:7px;margin:12px 0 8px"><i style="width:${pct ?? 0}%"></i></div>
     <div class="between small muted">
       <span>${pct != null ? `Оплачено ${num(pct)}%` : ""}</span>
-      ${monthlyRec > 0 ? `<span>План: <b style="color:var(--text)">${money(monthlyRec)}</b> / мес.</span>` : ""}
     </div>
     <div class="stat-3" style="margin-top:12px;margin-bottom:0">
       <div class="stat-box"><b>${money(c.total)}</b><span>Всего</span></div>
